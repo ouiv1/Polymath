@@ -93,7 +93,8 @@ export async function createInitialHelpMenu(client) {
             {
                 name: 'Roles and embeds',
                 value: [
-                    'Open `/embedbuilder` → **Video Signups** to let people volunteer for a video.',
+                    'Use `/embedbuilder` → **🎬 Add Join Button** for video volunteers. **Video Signups** sets privacy and limits.',
+                    'To update a post, choose **Edit Existing**, paste its message link and select **Save Changes**.',
                     '`/reactroles setup` creates a panel. Edit it with `/reactroles dashboard`.',
                     '`/polymath role give` and `/polymath role take` change a member’s roles.',
                     '`/polymath colors set` changes embed colors for the server, a category or a command.',

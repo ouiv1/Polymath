@@ -74,12 +74,21 @@ Submit to preview your changes. Blank fields keep the current images. Use **Remo
 ### Video signups in the embed builder
 
 1. Run `/embedbuilder` and use **Edit Content** to describe the video, recording time and what volunteers will do.
-2. Open **Video Signups**. Choose **Staff only** for a private roster or **Everyone in this channel** for a public roster. Enter a participant limit from 1 to 999 or leave it blank for unlimited spots. Submit to enable signups on this draft.
-3. Check the visibility and limit in the control panel, then select **Post Embed** and the destination channel. Staff need **Manage Messages** in that channel.
+2. Click **🎬 Add Join Button** at the top. The greyed-out buttons are a preview. The default list is staff-only with unlimited spots.
+3. Optionally open **Video Signups** to let everyone in the channel view names or set a limit of 1 to 999 participants.
+4. Select **Post Embed** and the destination channel. Staff need **Manage Messages** in that channel. Members can now use **🎬 Join Video** under the embed.
 
 Each post has its own list and shows the participant count and who can see names. **Join Video** adds your Discord account once. **Leave** removes you and frees a spot, even when signups are closed. **View List** shows names in a private reply, 20 at a time, without pinging anyone. On staff-only posts, members can check their own status and only staff can see the roster.
 
-Staff can use **Close Signups** and **Reopen Signups** on the post. The list survives bot restarts. Choosing **Off** in the builder affects the current draft only. Signing up expresses interest in participating. Confirm recording and publishing permissions separately.
+Staff can use **Close Signups** and **Reopen Signups** on the post. The list survives bot restarts. Signing up expresses interest in participating. Confirm recording and publishing permissions separately.
+
+### Edit a posted embed
+
+1. Use **Copy Message Link** on the original Polymath post. Run `/embedbuilder`, click **Edit Existing** and paste the link. You can also use the command’s `edit` option with the link or a message ID from the current channel.
+2. Change the content or click **🎬 Add Join Button**. If the signup preview is already visible, saving will restore missing controls.
+3. Click **Save Changes** to update the original message in place. Closing the editor without saving leaves the post alone.
+
+Use a single standalone Polymath embed or a video signup in this server. The editor checks your **Manage Messages** permission in the original channel. It preserves volunteers and the current open or closed status. Once someone joins, you can close signups but cannot remove the list, make a private list public or set a limit below the number already signed up.
 
 ### Emoji role panels
 

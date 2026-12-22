@@ -25,8 +25,9 @@ import { TitanBotError, replyUserError, ErrorTypes } from '../../utils/errorHand
 import { getColor } from '../../config/bot.js';
 import { formatHexColor, parseHexColor, preserveEmbedColor, resolveEmbedColor } from '../../services/embedColors.js';
 import { applyImages, downloadImage, imageModal, readImages } from './modules/embedImages.js';
-import { postVideoSignup } from '../../services/videoSignups.js';
+import { editSignupPost, postVideoSignup, readSignupForEdit, signupPanel } from '../../services/videoSignups.js';
 import { readSignups, signupModal, signupSummary } from './modules/videoSignupSettings.js';
+import { editAttachments, embedDraft, embedRevision, fetchEditableEmbed } from './modules/existingEmbed.js';
 
 const MAX_FIELDS = 25;
 const IDLE_TIMEOUT = 900_000; 
@@ -59,18 +60,29 @@ function defaultColor(interaction) {
     return formatHexColor(color);
 }
 
+function hasBody(state) {
+    return state.description || state.fields.length || state.author?.name || state.footer?.text || state.image || state.thumbnail;
+}
+
+function displayTitle(state) {
+    // Adding controls should preserve an existing untitled embed.
+    if (state.title || !state.signup || (state.target && hasBody(state))) return state.title;
+    return 'Video Signups';
+}
+
 function hasContent(state) {
-    return state.title || state.description || state.fields.length || state.author?.name || state.image || state.thumbnail || state.signup;
+    return state.title || state.signup || hasBody(state);
 }
 
 function buildPreviewEmbed(state, uploads) {
     const embed = new EmbedBuilder();
 
-    if (state.title)       embed.setTitle(state.title.substring(0, 256));
-    else if (state.signup) embed.setTitle('Video Signups');
+    const title = displayTitle(state);
+    if (title) embed.setTitle(title.substring(0, 256));
     if (state.description) embed.setDescription(state.description.substring(0, 4096));
 
-    embed.setColor(state.color);
+    if (state.url && state.title) embed.setURL(state.url);
+    if (state.color) embed.setColor(state.color);
 
     if (state.author?.name) {
         const obj = { name: state.author.name.substring(0, 256) };
@@ -86,7 +98,7 @@ function buildPreviewEmbed(state, uploads) {
     }
 
     applyImages(embed, state, uploads);
-    if (state.timestamp) embed.setTimestamp();
+    if (state.timestamp) embed.setTimestamp(state.timestamp === true ? Date.now() : new Date(state.timestamp));
 
     if (state.fields.length > 0) embed.addFields(state.fields.slice(0, 25));
 
@@ -103,7 +115,7 @@ function buildDashboardEmbed(state) {
         str.length > n ? str.substring(0, n) + '…' : str;
 
     const lines = [
-        `**Title** › ${state.title ?`\`${trunc(state.title, 40)}\`` : state.signup ? 'Video Signups' : '`Not set`'}`,
+        '**Title** › `' + trunc(displayTitle(state) || 'Not set', 40) + '`',
         `**Description** › ${state.description ?`${state.description.length} character(s)`: '`Not set`'}`,
         `**Color** › ${state.color ?`\`${state.color}\`` : '`Default`'}`,
         `**Author** › ${state.author?.name ?`\`${trunc(state.author.name, 30)}\`` : '`Not set`'}`,
@@ -113,16 +125,42 @@ function buildDashboardEmbed(state) {
         `**Timestamp** › ${state.timestamp ? '✅ Enabled' : '`Disabled`'}`,
         `**Fields** › ${state.fields.length} / ${MAX_FIELDS}`,
         `**Video Signups** › ${signupSummary(state.signup)}`,
+        state.signup ? 'The greyed-out buttons show what members will see on the post.'
+            : 'Choose **🎬 Add Join Button** to let members sign up.',
     ];
+    if (state.target) lines.unshift(`Editing [the original post](${state.target.link}) in <#${state.target.channelId}>.`);
 
     return new EmbedBuilder()
-        .setTitle('Embed Builder — Control Panel')
+        .setTitle(state.target ? 'Edit Existing Embed' : 'Embed Builder — Control Panel')
         .setDescription(lines.join('\n'))
         .setColor(getColor('info'))
         .setFooter({ text: 'Set Images supports drag and drop · Builder closes after 15 minutes' });
 }
 
 function buildMainMenu(state) {
+    const actions = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+            .setCustomId('eb_main_toggle_join')
+            .setLabel(state.signup ? 'Remove Join Button' : 'Add Join Button')
+            .setStyle(state.signup ? ButtonStyle.Secondary : ButtonStyle.Primary)
+            .setEmoji('🎬'),
+        new ButtonBuilder()
+            .setCustomId('eb_main_video_signups')
+            .setLabel('Video Signups')
+            .setStyle(ButtonStyle.Secondary)
+            .setEmoji('⚙️'),
+    );
+    if (!state.target) actions.addComponents(new ButtonBuilder()
+        .setCustomId('eb_main_edit_existing')
+        .setLabel('Edit Existing')
+        .setStyle(ButtonStyle.Secondary)
+        .setEmoji('📝'));
+    actions.addComponents(new ButtonBuilder()
+        .setCustomId(state.target ? 'eb_main_save_changes' : 'eb_main_post_embed')
+        .setLabel(state.target ? 'Save Changes' : 'Post Embed')
+        .setStyle(ButtonStyle.Success)
+        .setEmoji(state.target ? '💾' : '📤'));
+
     const primaryRow = new ActionRowBuilder().addComponents(
         new ButtonBuilder()
             .setCustomId('eb_main_edit_content')
@@ -140,10 +178,13 @@ function buildMainMenu(state) {
             .setStyle(ButtonStyle.Secondary)
             .setEmoji('🖼️'),
         new ButtonBuilder()
-            .setCustomId('eb_main_post_embed')
-            .setLabel('Post Embed')
-            .setStyle(ButtonStyle.Success)
-            .setEmoji('📤'),
+            .setCustomId('eb_main_author')
+            .setLabel('Author')
+            .setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder()
+            .setCustomId('eb_main_footer')
+            .setLabel('Footer')
+            .setStyle(ButtonStyle.Secondary),
     );
 
     const secondaryRow = new ActionRowBuilder().addComponents(
@@ -173,11 +214,6 @@ function buildMainMenu(state) {
 
     const tertiaryRow = new ActionRowBuilder().addComponents(
         new ButtonBuilder()
-            .setCustomId('eb_main_video_signups')
-            .setLabel('Video Signups')
-            .setStyle(state.signup ? ButtonStyle.Success : ButtonStyle.Secondary)
-            .setEmoji('🎬'),
-        new ButtonBuilder()
             .setCustomId('eb_main_reorder_fields')
             .setLabel('Reorder Fields')
             .setStyle(ButtonStyle.Secondary)
@@ -195,7 +231,13 @@ function buildMainMenu(state) {
             .setEmoji('🗑️'),
     );
 
-    return [primaryRow, secondaryRow, tertiaryRow];
+    const rows = [actions, primaryRow, secondaryRow, tertiaryRow];
+    if (state.signup) {
+        const [preview] = signupPanel({ ...state.signup, closed: state.target?.closed ?? false }).components;
+        preview.components.forEach((button, i) => button.setCustomId('eb_preview_' + i).setDisabled(true));
+        rows.unshift(preview);
+    }
+    return rows;
 }
 
 // Serialize preview changes for this builder so simultaneous image and signup
@@ -204,8 +246,14 @@ function refreshDashboard(interaction, state, patch = null, current = () => true
     return Mutex.runExclusive(interaction, async () => {
         if (state.closed || !current()) return false;
         const next = patch ? { ...state, ...patch } : state;
+        const preview = buildPreviewEmbed(next);
+        const dashboard = buildDashboardEmbed(next);
+        // Discord counts all embeds in the message towards one text limit.
+        const compact = preview.length + dashboard.length > 6000;
         const updated = await InteractionHelper.safeEditReply(interaction, {
-            embeds: [buildPreviewEmbed(next), buildDashboardEmbed(next)],
+            content: compact ? dashboard.data.description : null,
+            allowedMentions: { parse: [] },
+            embeds: compact ? [preview] : [preview, dashboard],
             components: buildMainMenu(next),
         });
         if (!updated || state.closed || !current()) return false;
@@ -215,8 +263,9 @@ function refreshDashboard(interaction, state, patch = null, current = () => true
 }
 
 async function handleEditContent(selectInteraction, rootInteraction, state) {
+    const modalId = 'eb_content_' + selectInteraction.id;
     const modal = new ModalBuilder()
-        .setCustomId('eb_content')
+        .setCustomId(modalId)
         .setTitle('Edit Content')
         .addComponents(
             new ActionRowBuilder().addComponents(
@@ -246,7 +295,7 @@ async function handleEditContent(selectInteraction, rootInteraction, state) {
 
     const submitted = await selectInteraction
         .awaitModalSubmit({
-            filter: i => i.customId === 'eb_content' && i.user.id === selectInteraction.user.id,
+            filter: i => i.customId === modalId && i.user.id === selectInteraction.user.id,
             time: 120_000,
         })
         .catch(() => null);
@@ -256,7 +305,8 @@ async function handleEditContent(selectInteraction, rootInteraction, state) {
     await submitted.deferUpdate().catch(() => {});
 
     state.title       = submitted.fields.getTextInputValue('eb_title').trim()       || null;
-    state.description = submitted.fields.getTextInputValue('eb_description').trim() || null;
+    const description = submitted.fields.getTextInputValue('eb_description');
+    if (description !== state.description?.substring(0, 4000)) state.description = description.trim() || null;
 
     await refreshDashboard(rootInteraction, state);
 }
@@ -276,7 +326,7 @@ async function handleSetColor(selectInteraction, rootInteraction, state) {
             ),
         );
 
-    await selectInteraction.followUp({
+    const picker = await selectInteraction.followUp({
         embeds: [
             new EmbedBuilder()
                 .setTitle('Set Color')
@@ -290,6 +340,7 @@ async function handleSetColor(selectInteraction, rootInteraction, state) {
     });
 
     const colorCollector = rootInteraction.channel.createMessageComponentCollector({
+        message: picker,
         componentType: ComponentType.StringSelect,
         filter: i =>
             i.user.id === selectInteraction.user.id && i.customId === 'eb_color_pick',
@@ -324,7 +375,8 @@ async function handleSetColor(selectInteraction, rootInteraction, state) {
             const hexSubmit = await colorInter
                 .awaitModalSubmit({
                     filter: i =>
-                        i.customId === 'eb_custom_hex' && i.user.id === colorInter.user.id,
+                        i.customId === 'eb_custom_hex' && i.user.id === colorInter.user.id &&
+                        (!picker || i.message?.id === picker.id),
                     time: 60_000,
                 })
                 .catch(() => null);
@@ -357,7 +409,7 @@ async function handleSetColor(selectInteraction, rootInteraction, state) {
 
 async function handleSetAuthor(selectInteraction, rootInteraction, state) {
     const modal = new ModalBuilder()
-        .setCustomId('eb_author')
+        .setCustomId('eb_author_' + selectInteraction.id)
         .setTitle('Set Author')
         .addComponents(
             new ActionRowBuilder().addComponents(
@@ -395,7 +447,7 @@ async function handleSetAuthor(selectInteraction, rootInteraction, state) {
 
     const submitted = await selectInteraction
         .awaitModalSubmit({
-            filter: i => i.customId === 'eb_author' && i.user.id === selectInteraction.user.id,
+            filter: i => i.customId === modal.data.custom_id && i.user.id === selectInteraction.user.id,
             time: 120_000,
         })
         .catch(() => null);
@@ -429,7 +481,7 @@ async function handleSetAuthor(selectInteraction, rootInteraction, state) {
 
 async function handleSetFooter(selectInteraction, rootInteraction, state) {
     const modal = new ModalBuilder()
-        .setCustomId('eb_footer')
+        .setCustomId('eb_footer_' + selectInteraction.id)
         .setTitle('Set Footer')
         .addComponents(
             new ActionRowBuilder().addComponents(
@@ -458,7 +510,7 @@ async function handleSetFooter(selectInteraction, rootInteraction, state) {
 
     const submitted = await selectInteraction
         .awaitModalSubmit({
-            filter: i => i.customId === 'eb_footer' && i.user.id === selectInteraction.user.id,
+            filter: i => i.customId === modal.data.custom_id && i.user.id === selectInteraction.user.id,
             time: 120_000,
         })
         .catch(() => null);
@@ -525,6 +577,17 @@ async function handleVideoSignups(button, rootInteraction, state) {
     });
 }
 
+async function toggleJoinButton(button, root, state) {
+    await button.deferUpdate();
+    state.signupEditor = null;
+    const signup = state.signup ? null : state.target?.signup ?? { visibility: 'staff', capacity: null };
+    const saved = await refreshDashboard(root, state, { signup });
+    if (!saved) await button.followUp({
+        content: 'I couldn’t update the signup preview. Try again or reopen the builder.',
+        flags: MessageFlags.Ephemeral,
+    });
+}
+
 async function handleAddField(selectInteraction, rootInteraction, state) {
     if (state.fields.length >= MAX_FIELDS) {
         await selectInteraction.deferUpdate();
@@ -536,7 +599,7 @@ async function handleAddField(selectInteraction, rootInteraction, state) {
     }
 
     const modal = new ModalBuilder()
-        .setCustomId('eb_add_field')
+        .setCustomId('eb_add_field_' + selectInteraction.id)
         .setTitle('Add Field');
 
     const fieldNameLabel = new LabelBuilder()
@@ -580,7 +643,7 @@ async function handleAddField(selectInteraction, rootInteraction, state) {
 
     const submitted = await selectInteraction
         .awaitModalSubmit({
-            filter: i => i.customId === 'eb_add_field' && i.user.id === selectInteraction.user.id,
+            filter: i => i.customId === modal.data.custom_id && i.user.id === selectInteraction.user.id,
             time: 120_000,
         })
         .catch(() => null);
@@ -615,7 +678,7 @@ async function handleEditField(selectInteraction, rootInteraction, state) {
             ),
         );
 
-    await selectInteraction.followUp({
+    const picker = await selectInteraction.followUp({
         embeds: [
             new EmbedBuilder()
                 .setTitle('Edit Field')
@@ -627,6 +690,7 @@ async function handleEditField(selectInteraction, rootInteraction, state) {
     });
 
     const pickCollector = rootInteraction.channel.createMessageComponentCollector({
+        message: picker,
         componentType: ComponentType.StringSelect,
         filter: i =>
             i.user.id === selectInteraction.user.id && i.customId === 'eb_edit_field_pick',
@@ -641,7 +705,7 @@ async function handleEditField(selectInteraction, rootInteraction, state) {
         if (!field) { await pickInter.deferUpdate(); return; }
 
         const modal = new ModalBuilder()
-            .setCustomId('eb_edit_field_modal')
+            .setCustomId('eb_edit_field_modal_' + pickInter.id)
             .setTitle(`Edit Field ${idx + 1}`);
 
         const editNameLabel = new LabelBuilder()
@@ -693,7 +757,7 @@ async function handleEditField(selectInteraction, rootInteraction, state) {
         const submitted = await pickInter
             .awaitModalSubmit({
                 filter: i =>
-                    i.customId === 'eb_edit_field_modal' && i.user.id === pickInter.user.id,
+                    i.customId === modal.data.custom_id && i.user.id === pickInter.user.id,
                 time: 120_000,
             })
             .catch(() => null);
@@ -732,7 +796,7 @@ async function handleRemoveField(selectInteraction, rootInteraction, state) {
             ),
         );
 
-    await selectInteraction.followUp({
+    const picker = await selectInteraction.followUp({
         embeds: [
             new EmbedBuilder()
                 .setTitle('Remove Field')
@@ -744,6 +808,7 @@ async function handleRemoveField(selectInteraction, rootInteraction, state) {
     });
 
     const removeCollector = rootInteraction.channel.createMessageComponentCollector({
+        message: picker,
         componentType: ComponentType.StringSelect,
         filter: i =>
             i.user.id === selectInteraction.user.id && i.customId === 'eb_remove_field_pick',
@@ -777,7 +842,7 @@ async function handleReorderFields(selectInteraction, rootInteraction, state) {
             ),
         );
 
-    await selectInteraction.followUp({
+    const picker = await selectInteraction.followUp({
         embeds: [
             new EmbedBuilder()
                 .setTitle('Reorder Fields')
@@ -789,6 +854,7 @@ async function handleReorderFields(selectInteraction, rootInteraction, state) {
     });
 
     const pickCollector = rootInteraction.channel.createMessageComponentCollector({
+        message: picker,
         componentType: ComponentType.StringSelect,
         filter: i =>
             i.user.id === selectInteraction.user.id && i.customId === 'eb_reorder_pick',
@@ -819,7 +885,7 @@ async function handleReorderFields(selectInteraction, rootInteraction, state) {
             .setLabel('Cancel')
             .setStyle(ButtonStyle.Secondary);
 
-        await pickInter.followUp({
+        const directions = await pickInter.followUp({
             embeds: [
                 new EmbedBuilder()
                     .setTitle('Move Field')
@@ -833,6 +899,7 @@ async function handleReorderFields(selectInteraction, rootInteraction, state) {
         });
 
         const dirCollector = rootInteraction.channel.createMessageComponentCollector({
+            message: directions,
             componentType: ComponentType.Button,
             filter: i =>
                 i.user.id === selectInteraction.user.id &&
@@ -930,13 +997,13 @@ async function handlePostEmbed(selectInteraction, rootInteraction, state, guild)
             const latestIssue = await Mutex.runExclusive(rootInteraction, signupIssue);
             if (latestIssue) return await notify(latestIssue);
             const payload = { embeds: [embed], files };
-            if (signup) {
-                await postVideoSignup(rootInteraction.client, channel, payload, signup);
-            } else {
-                await channel.send(payload);
-            }
+            const posted = signup
+                ? await postVideoSignup(rootInteraction.client, channel, payload, signup)
+                : await channel.send(payload);
+            const link = posted?.url ? ` [View post](${posted.url})` : '';
             await chanInter.followUp({
-                embeds: [successEmbed('Embed Sent', `Your embed has been posted to ${channel}.`)],
+                embeds: [successEmbed('Embed Sent', `Posted to ${channel}.${link}\n` +
+                    (signup ? '🎬 Join Video is enabled.' : 'No signup buttons. Use Edit Existing to add them later.'))],
                 flags: MessageFlags.Ephemeral,
             }).catch(() => {});
         } catch (error) {
@@ -946,6 +1013,66 @@ async function handlePostEmbed(selectInteraction, rootInteraction, state, guild)
                 : 'Unable to post the embed. Check channel permissions and try uploading the images again or using smaller files.').catch(() => {});
         }
     });
+}
+
+async function editExisting(button) {
+    const id = 'eb_existing_' + button.id;
+    const modal = new ModalBuilder().setCustomId(id).setTitle('Edit Existing Embed')
+        .addLabelComponents(new LabelBuilder().setLabel('Message link or ID')
+            .setDescription('Use Copy Message Link on a Polymath post, or paste its ID if it’s in this channel.')
+            .setTextInputComponent(new TextInputBuilder().setCustomId('reference')
+                .setStyle(TextInputStyle.Short).setMaxLength(200).setRequired(true)
+                .setPlaceholder('https://discord.com/channels/…')));
+    if (!await InteractionHelper.safeShowModal(button, modal)) return;
+    const submitted = await button.awaitModalSubmit({
+        filter: i => i.customId === id && i.user.id === button.user.id, time: 120_000,
+    }).catch(() => null);
+    // A separate ephemeral editor keeps the current draft intact.
+    if (submitted) await builder.open(submitted, submitted.fields.getTextInputValue('reference').trim());
+}
+
+async function saveChanges(button, root, state, collector) {
+    await button.deferUpdate();
+    const notify = content => button.followUp({ content, flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
+    if (!state.target || state.closed || state.saving) return;
+    if (!hasContent(state)) return notify('Add content before saving this post.');
+    state.saving = true;
+    try {
+        const draft = await Mutex.runExclusive(root, () => structuredClone(state));
+        const { target, signup } = draft;
+        // Serialize different editors of this message, separately from the roster
+        // lock. Members can still join while Discord uploads are downloaded.
+        await Mutex.runExclusive('embed-edit:' + target.link, async () => {
+            const current = await fetchEditableEmbed(button, target.link);
+            if (embedRevision(current) !== target.revision) {
+                throw new TitanBotError('Stale embed', ErrorTypes.VALIDATION,
+                    'This embed changed after you opened it. Reopen the message to edit the latest version.');
+            }
+            const attachments = editAttachments(current, draft);
+            const uploads = [];
+            const embed = buildPreviewEmbed(draft, uploads);
+            if (uploads.length && !current.channel.permissionsFor(button.guild.members.me)?.has(PermissionFlagsBits.AttachFiles)) {
+                throw new TitanBotError('Missing Attach Files', ErrorTypes.PERMISSION,
+                    'I need Attach Files in the original channel to replace images.');
+            }
+            const files = await Promise.all(uploads.map(downloadImage));
+            const payload = { embeds: [embed], attachments, files };
+            await editSignupPost(root.client, current, payload, target.signup, signup);
+        });
+        state.closed = true;
+        collector.stop?.('saved');
+        const saved = await InteractionHelper.safeEditReply(root, {
+            content: null, components: [],
+            embeds: [successEmbed('Changes Saved', `[View the updated post](${target.link})` +
+                (signup ? '\n🎬 Video signup controls are attached.' : ''))],
+        });
+        if (!saved) await notify('The original message was updated.');
+    } catch (error) {
+        logger.warn('Embed builder could not edit a message', { code: error.code });
+        await notify(error.userMessage ?? 'Unable to save. Check the original post, permissions and uploaded images.');
+    } finally {
+        state.saving = false;
+    }
 }
 
 async function handleJsonExport(selectInteraction, rootInteraction, state) {
@@ -983,14 +1110,20 @@ async function handleJsonExport(selectInteraction, rootInteraction, state) {
     }
 }
 
-export default {
+const builder = {
     slashOnly: true,
     data: new SlashCommandBuilder()
         .setName('embedbuilder')
-        .setDescription('Build a custom embed with a live preview and optional video signups')
+        .setDescription('Create or edit a Polymath embed with optional video signup buttons')
+        .addStringOption(option => option.setName('edit').setMaxLength(200)
+            .setDescription('Paste a Polymath message link or a message ID from this channel to edit it in place'))
         .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages),
 
     async execute(interaction) {
+        return builder.open(interaction, interaction.options?.getString?.('edit'));
+    },
+
+    async open(interaction, reference) {
         try {
             const deferSuccess = await InteractionHelper.safeDefer(interaction, {
                 flags: MessageFlags.Ephemeral,
@@ -1012,7 +1145,25 @@ export default {
                 signup:      null,
             };
 
-            await refreshDashboard(interaction, state);
+            if (reference != null) {
+                try {
+                    const message = await fetchEditableEmbed(interaction, reference);
+                    const signup = await readSignupForEdit(interaction.client, message);
+                    Object.assign(state, embedDraft(message), {
+                        signup,
+                        target: {
+                            link: `https://discord.com/channels/${message.guildId}/${message.channelId}/${message.id}`,
+                            channelId: message.channelId, revision: embedRevision(message), signup,
+                            closed: Boolean(signup && message.content.includes('· Closed ·')),
+                        },
+                    });
+                } catch (error) {
+                    return interaction.editReply({ content: error.userMessage ?? 'Could not open that Polymath embed. Check the message link and channel permissions.' });
+                }
+            }
+            if (!await refreshDashboard(interaction, state)) {
+                return interaction.editReply({ content: 'I couldn’t show the builder. Reopen /embedbuilder to try again.' });
+            }
             const dashboard = await interaction.fetchReply?.();
 
             const collector = interaction.channel.createMessageComponentCollector({
@@ -1025,7 +1176,23 @@ export default {
 
             collector.on('collect', async ci => {
                 try {
+                    if (state.closed || state.saving) return await ci.deferUpdate();
                     switch (ci.customId) {
+                        case 'eb_main_edit_existing':
+                            await editExisting(ci);
+                            break;
+                        case 'eb_main_save_changes':
+                            await saveChanges(ci, interaction, state, collector);
+                            break;
+                        case 'eb_main_toggle_join':
+                            await toggleJoinButton(ci, interaction, state);
+                            break;
+                        case 'eb_main_author':
+                            await handleSetAuthor(ci, interaction, state);
+                            break;
+                        case 'eb_main_footer':
+                            await handleSetFooter(ci, interaction, state);
+                            break;
                         case 'eb_main_edit_content':
                             await handleEditContent(ci, interaction, state);
                             break;
@@ -1062,6 +1229,7 @@ export default {
                             await handleJsonExport(ci, interaction, state);
                             break;
                         case 'eb_main_reset_all':
+                            state.url         = null;
                             state.title       = null;
                             state.description = null;
                             state.color       = defaultColor(interaction);
@@ -1110,3 +1278,5 @@ export default {
         }
     },
 };
+
+export default builder;

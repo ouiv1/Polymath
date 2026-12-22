@@ -95,6 +95,31 @@ async function draft() {
     };
 }
 
+test('one click previews the buttons and sends active controls with the first public message', async () => {
+    const d = await draft();
+    const [toggle, settings, edit] = d.buttons();
+    assert.equal(toggle.label, 'Add Join Button');
+    assert.equal(toggle.emoji.name, '🎬');
+    assert.equal(settings.label, 'Video Signups');
+    assert.equal(edit.label, 'Edit Existing');
+    await d.button('toggle_join');
+    const preview = d.buttons().filter(b => b.custom_id.startsWith('eb_preview_'));
+    assert.deepEqual(preview.map(b => b.label), ['Join Video', 'Leave', 'View List', 'Close Signups']);
+    assert.ok(preview.every(b => b.disabled && b.emoji.name));
+    assert.match(d.summary(), /Staff only.*Unlimited/);
+    await (await d.picker())();
+    assert.equal(d.posted.length, 1);
+    assert.equal(d.posted[0].panel, undefined);
+    const buttons = d.posted[0].payload.components[0].toJSON().components;
+    assert.deepEqual(buttons.map(b => b.custom_id), ['join', 'leave', 'list', 'close'].map(id => 'video_signup:' + id));
+    assert.equal(buttons[0].emoji.name, '🎬');
+    assert.ok(buttons.every(b => !b.disabled));
+    assert.equal((await d.saved()).visibility, 'staff');
+    await d.button('toggle_join');
+    assert.equal(d.buttons()[0].label, 'Add Join Button');
+    assert.ok(!d.buttons().some(b => b.custom_id.startsWith('eb_preview_')));
+});
+
 test('video signups start off, validate capacity and post a staff-only signup without extra content', async () => {
     const d = await draft();
     assert.equal(d.buttons().find(b => b.custom_id === 'eb_main_video_signups').label, 'Video Signups');

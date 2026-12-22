@@ -68,7 +68,8 @@ export function readImages(submitted, state) {
             images[key] = null;
         }
     }
-    if ((images.image?.size ?? 0) + (images.thumbnail?.size ?? 0) >= maxRequestSize) {
+    const uploadSize = image => image?.attachmentId ? 0 : image?.size ?? 0;
+    if (uploadSize(images.image) + uploadSize(images.thumbnail) >= maxRequestSize) {
         return { error: 'Choose smaller images. The entire Discord message must fit within 25 MiB.' };
     }
     return { images };
@@ -81,7 +82,7 @@ export function applyImages(embed, state, uploads) {
         let url = image;
         if (typeof image !== 'string') {
             url = uploads ? 'attachment://' + image.name : image.url;
-            uploads?.push(image);
+            if (!image.attachmentId) uploads?.push(image);
         }
         if (key === 'image') embed.setImage(url);
         else embed.setThumbnail(url);
