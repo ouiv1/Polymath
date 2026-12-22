@@ -66,6 +66,12 @@ Use `/polymath colors show` to list overrides or add a target to preview its col
 
 Changes apply when the bot sends or updates an embed. A command override takes priority over its category, then the server default, then the original colors. A server default also recolors status messages, including errors. Explicit panel colors, colors chosen in `/embedbuilder` and `/hexcolor` samples keep their chosen shade.
 
+### Images in the embed builder
+
+Run `/embedbuilder` and click **Set Images**. Drag a PNG, JPEG, GIF or WebP into **Large image** or **Thumbnail**, or click the box to browse. You can fill both boxes at once, use image URLs instead, or mix a file and a link. An upload takes priority over a link for the same box.
+
+Submit to preview your changes. Blank fields keep the current images. Use **Remove existing images** to clear either one. **Post Embed** also works with just an image. Polymath needs **Attach Files** in the destination channel to publish uploads and keep them attached to the post.
+
 ### Emoji role panels
 
 An administrator can run `/reactroles setup` with a channel, title, description, `role1` and `emoji1`. Add up to five pairs at creation. Use a single emoji like 🩸 or a local name like `:moon:`. Blank emoji fields default to 🦇.

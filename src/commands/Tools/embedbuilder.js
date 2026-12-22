@@ -23,6 +23,7 @@ import { logger } from '../../utils/logger.js';
 import { TitanBotError, replyUserError, ErrorTypes } from '../../utils/errorHandler.js';
 import { getColor } from '../../config/bot.js';
 import { formatHexColor, parseHexColor, preserveEmbedColor, resolveEmbedColor } from '../../services/embedColors.js';
+import { applyImages, downloadImage, imageModal, readImages } from './modules/embedImages.js';
 
 const MAX_FIELDS = 25;
 const IDLE_TIMEOUT = 900_000; 
@@ -55,7 +56,11 @@ function defaultColor(interaction) {
     return formatHexColor(color);
 }
 
-function buildPreviewEmbed(state) {
+function hasContent(state) {
+    return state.title || state.description || state.fields.length || state.author?.name || state.image || state.thumbnail;
+}
+
+function buildPreviewEmbed(state, uploads) {
     const embed = new EmbedBuilder();
 
     if (state.title)       embed.setTitle(state.title.substring(0, 256));
@@ -76,18 +81,12 @@ function buildPreviewEmbed(state) {
         embed.setFooter(obj);
     }
 
-    if (state.thumbnail && isValidUrl(state.thumbnail)) embed.setThumbnail(state.thumbnail);
-    if (state.image     && isValidUrl(state.image))     embed.setImage(state.image);
+    applyImages(embed, state, uploads);
     if (state.timestamp) embed.setTimestamp();
 
     if (state.fields.length > 0) embed.addFields(state.fields.slice(0, 25));
 
-    if (
-        !state.title &&
-        !state.description &&
-        state.fields.length === 0 &&
-        !state.author?.name
-    ) {
+    if (!hasContent(state)) {
         embed.setDescription('*(Empty — use the menu below to add content)*');
     }
 
@@ -115,7 +114,7 @@ function buildDashboardEmbed(state) {
         .setTitle('Embed Builder — Control Panel')
         .setDescription(lines.join('\n'))
         .setColor(getColor('info'))
-        .setFooter({ text: 'The preview above updates live · Closes after 5 min of inactivity' });
+        .setFooter({ text: 'Set Images supports drag and drop · Builder closes after 15 minutes' });
 }
 
 function buildMainMenu(state) {
@@ -464,122 +463,25 @@ async function handleSetFooter(selectInteraction, rootInteraction, state) {
     await refreshDashboard(rootInteraction, state);
 }
 
-async function handleSetImages(selectInteraction, rootInteraction, state) {
-    await selectInteraction.deferUpdate().catch(() => {});
+async function handleSetImages(button, rootInteraction, state) {
+    const id = 'eb_images_' + button.id;
+    const shown = await InteractionHelper.safeShowModal(button, imageModal(id, state));
+    if (!shown) return;
+    const submitted = await button.awaitModalSubmit({
+        filter: i => i.customId === id && i.user.id === button.user.id,
+        time: 180_000,
+    }).catch(() => null);
+    if (!submitted) return;
 
-    const imageSelect = new StringSelectMenuBuilder()
-        .setCustomId('eb_image_pick')
-        .setPlaceholder('What would you like to change?')
-        .addOptions(
-            new StringSelectMenuOptionBuilder()
-                .setLabel('Set Thumbnail')
-                .setDescription('Small image displayed in the top-right corner')
-                .setValue('set_thumbnail')
-                .setEmoji('🖼️'),
-            new StringSelectMenuOptionBuilder()
-                .setLabel('Set Large Image')
-                .setDescription('Full-width banner image at the bottom')
-                .setValue('set_image')
-                .setEmoji('📸'),
-            new StringSelectMenuOptionBuilder()
-                .setLabel('Clear Thumbnail')
-                .setDescription('Remove the current thumbnail')
-                .setValue('clear_thumbnail')
-                .setEmoji('🗑️'),
-            new StringSelectMenuOptionBuilder()
-                .setLabel('Clear Large Image')
-                .setDescription('Remove the current large image')
-                .setValue('clear_image')
-                .setEmoji('🗑️'),
-        );
+    const { images, error } = readImages(submitted, state);
+    if (error) return submitted.reply({ content: error, flags: MessageFlags.Ephemeral });
 
-    await selectInteraction.followUp({
-        embeds: [
-            new EmbedBuilder()
-                .setTitle('Set Images')
-                .setDescription('Choose which image to set or remove.')
-                .addFields(
-                    { name: 'Thumbnail',    value: state.thumbnail ? `[View](${state.thumbnail})` : '`Not set`', inline: true },
-                    { name: 'Large Image',  value: state.image     ? `[View](${state.image})`     : '`Not set`', inline: true },
-                )
-                .setColor(getColor('info')),
-        ],
-        components: [new ActionRowBuilder().addComponents(imageSelect)],
+    await submitted.deferUpdate();
+    const updated = await refreshDashboard(rootInteraction, { ...state, ...images });
+    if (updated) Object.assign(state, images);
+    else await submitted.followUp({
+        content: 'I couldn’t preview the images. Check your links or try smaller files.',
         flags: MessageFlags.Ephemeral,
-    });
-
-    const imgMenuCollector = rootInteraction.channel.createMessageComponentCollector({
-        componentType: ComponentType.StringSelect,
-        filter: i =>
-            i.user.id === selectInteraction.user.id && i.customId === 'eb_image_pick',
-        time: 60_000,
-        max: 1,
-    });
-
-    imgMenuCollector.on('collect', async imgInter => {
-        try {
-        const pick = imgInter.values[0];
-
-        if (pick === 'clear_thumbnail') {
-            state.thumbnail = null;
-            await imgInter.deferUpdate();
-            await refreshDashboard(rootInteraction, state);
-            return;
-        }
-        if (pick === 'clear_image') {
-            state.image = null;
-            await imgInter.deferUpdate();
-            await refreshDashboard(rootInteraction, state);
-            return;
-        }
-
-        const isThumb = pick === 'set_thumbnail';
-
-        const urlModal = new ModalBuilder()
-            .setCustomId('eb_image_url')
-            .setTitle(isThumb ? 'Set Thumbnail' : 'Set Large Image')
-            .addComponents(
-                new ActionRowBuilder().addComponents(
-                    new TextInputBuilder()
-                        .setCustomId('image_url')
-                        .setLabel('Image URL')
-                        .setStyle(TextInputStyle.Short)
-                        .setValue(isThumb ? (state.thumbnail || '') : (state.image || ''))
-                        .setRequired(true)
-                        .setPlaceholder('https://example.com/image.png'),
-                ),
-            );
-
-        const shown = await InteractionHelper.safeShowModal(imgInter, urlModal);
-        if (!shown) return;
-
-        const submitted = await imgInter
-            .awaitModalSubmit({
-                filter: i =>
-                    i.customId === 'eb_image_url' && i.user.id === imgInter.user.id,
-                time: 60_000,
-            })
-            .catch(() => null);
-
-        if (!submitted) return;
-
-        const url = submitted.fields.getTextInputValue('image_url').trim();
-        if (!isValidUrl(url)) {
-            await replyUserError(submitted, {
-                type: ErrorTypes.USER_INPUT,
-                message: 'Image URL must be a valid `https://` link to a publicly accessible image.',
-            });
-            return;
-        }
-
-        if (isThumb) state.thumbnail = url;
-        else         state.image     = url;
-
-        await submitted.deferUpdate().catch(() => {});
-        await refreshDashboard(rootInteraction, state);
-        } catch (error) {
-            logger.warn('Embed builder image picker interaction failed:', error.message);
-        }
     });
 }
 
@@ -918,24 +820,17 @@ async function handleReorderFields(selectInteraction, rootInteraction, state) {
 }
 
 async function handlePostEmbed(selectInteraction, rootInteraction, state, guild) {
-    if (
-        !state.title &&
-        !state.description &&
-        state.fields.length === 0 &&
-        !state.author?.name
-    ) {
-        await selectInteraction.deferUpdate();
-        await replyUserError(selectInteraction, {
-            type: ErrorTypes.VALIDATION,
-            message: 'Add at least a title, description, or field before posting.',
+    if (!hasContent(state)) {
+        return selectInteraction.reply({
+            content: 'Add an image, title, description or field before posting.',
+            flags: MessageFlags.Ephemeral,
         });
-        return;
     }
 
     await selectInteraction.deferUpdate();
-
+    const pickerId = 'eb_post_channel_' + selectInteraction.id;
     const chanSelect = new ChannelSelectMenuBuilder()
-        .setCustomId('eb_post_channel')
+        .setCustomId(pickerId)
         .setPlaceholder('Select a channel...')
         .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement);
 
@@ -952,45 +847,41 @@ async function handlePostEmbed(selectInteraction, rootInteraction, state, guild)
 
     const chanCollector = rootInteraction.channel.createMessageComponentCollector({
         componentType: ComponentType.ChannelSelect,
-        filter: i =>
-            i.user.id === selectInteraction.user.id && i.customId === 'eb_post_channel',
+        filter: i => i.user.id === selectInteraction.user.id && i.customId === pickerId,
         time: 60_000,
         max: 1,
     });
 
     chanCollector.on('collect', async chanInter => {
-        await chanInter.deferUpdate();
-        const channel = chanInter.channels.first();
+        const notify = content => chanInter.followUp({ content, flags: MessageFlags.Ephemeral });
+        try {
+            await chanInter.deferUpdate();
+            const channel = chanInter.channels.first();
+            if (!channel) return await notify('Could not resolve the selected channel.');
+            if (!hasContent(state)) return await notify('This embed is now empty. Add content before posting.');
 
-        if (!channel) {
-            await replyUserError(chanInter, {
-                type: ErrorTypes.USER_INPUT,
-                message: 'Could not resolve the selected channel.',
-            });
-            return;
+            const perms = channel.permissionsFor(guild.members.me);
+            if (!perms?.has([PermissionFlagsBits.SendMessages, PermissionFlagsBits.EmbedLinks])) {
+                return await notify(`I need **Send Messages** and **Embed Links** in ${channel}.`);
+            }
+
+            const uploads = [];
+            const embed = buildPreviewEmbed(state, uploads);
+            if (uploads.length && !perms.has(PermissionFlagsBits.AttachFiles)) {
+                return await notify(`I need **Attach Files** in ${channel} to post your images.`);
+            }
+
+            // The modal's signed links are temporary. Attach the files to the permanent post.
+            const files = await Promise.all(uploads.map(downloadImage));
+            await channel.send({ embeds: [embed], files });
+            await chanInter.followUp({
+                embeds: [successEmbed('Embed Sent', `Your embed has been posted to ${channel}.`)],
+                flags: MessageFlags.Ephemeral,
+            }).catch(() => {});
+        } catch (error) {
+            logger.warn('Embed builder could not publish the message', { code: error.code });
+            await notify('Unable to post the embed. Check channel permissions and try uploading the images again or using smaller files.').catch(() => {});
         }
-
-        const perms = channel.permissionsFor(guild.members.me);
-        if (!perms?.has([PermissionFlagsBits.SendMessages, PermissionFlagsBits.EmbedLinks])) {
-            await replyUserError(chanInter, {
-                type: ErrorTypes.PERMISSION,
-                message: `I need **Send Messages** and **Embed Links** permissions in ${channel} to post there.`,
-            });
-            return;
-        }
-
-        const finalEmbed = buildPreviewEmbed(state);
-
-        if (finalEmbed.data.description === '*(Empty — use the menu below to add content)*') {
-            finalEmbed.setDescription(null);
-        }
-
-        await channel.send({ embeds: [finalEmbed] });
-
-        await chanInter.followUp({
-            embeds: [successEmbed('Embed Sent', `Your embed has been posted to ${channel}.`)],
-            flags: MessageFlags.Ephemeral,
-        });
     });
 }
 
@@ -1058,11 +949,13 @@ export default {
             };
 
             await refreshDashboard(interaction, state);
+            const dashboard = await interaction.fetchReply?.();
 
             const collector = interaction.channel.createMessageComponentCollector({
                 componentType: ComponentType.Button,
                 filter: i =>
-                    i.user.id === interaction.user.id && i.customId.startsWith('eb_main_'),
+                    i.user.id === interaction.user.id && i.customId.startsWith('eb_main_') &&
+                    (!dashboard || i.message?.id === dashboard.id),
                 time: IDLE_TIMEOUT,
             });
 
