@@ -369,6 +369,25 @@ class PostgreSQLDatabase {
         return defaultValue;
     }
 
+    // Security decisions must distinguish a missing row from an unavailable store.
+    async getGuildRoleConfig(guildId) {
+        if (!this.isAvailable()) throw new Error('Role policy storage unavailable');
+        const result = await this.pool.query(
+            `SELECT config FROM ${pgConfig.tables.guilds} WHERE id = $1`, [guildId]
+        );
+        let config = result.rows.length ? result.rows[0].config : {};
+        while (config?.ok === true && config.value !== undefined) config = config.value;
+        if (!config || typeof config !== 'object' || Array.isArray(config) || config.ok === false) {
+            throw new Error('Invalid role policy');
+        }
+        return config;
+    }
+
+    async getSecurityLocks() {
+        if (!this.isAvailable()) throw new Error('Lock storage unavailable');
+        return this._getTempValue('security:locked_guilds', []);
+    }
+
     async get(key, defaultValue = null) {
         try {
             if (!this.isAvailable()) {

@@ -1,5 +1,6 @@
 import { Events } from 'discord.js';
 import { logger } from '../utils/logger.js';
+import { guardMessage } from '../services/moderation/guardService.js';
 import { getLevelingConfig, getUserLevelData } from '../services/leveling/leveling.js';
 import { addXp } from '../services/leveling/xpSystem.js';
 import { checkRateLimit } from '../utils/rateLimiter.js';
@@ -11,6 +12,7 @@ import { getGuildConfig } from '../services/config/guildConfig.js';
 import { getCommandPrefix, getBotMessage, isBotOwner, isCommandCategoryEnabled, isMaintenanceMode } from '../config/bot.js';
 import { enforceAbuseProtection, formatCooldownDuration } from '../utils/abuseProtection.js';
 import { createEmbed } from '../utils/embeds.js';
+import { withCommandColors } from '../services/embedColors.js';
 import { isCommandEnabled } from '../services/commandAccessService.js';
 import {
   getCountingGameConfig,
@@ -27,8 +29,12 @@ export default {
   async execute(message, client) {
     try {
       if (message.author.bot || !message.guild) return;
+      if (await guardMessage(message).catch(error => {
+        logger.warn('Message guard failed', error);
+        return false;
+      })) return;
 
-      logger.debug(`Message received from ${message.author.tag}: ${message.content}`);
+      if (client.isSecurityLocked?.(message.guild.id)) return;
 
       const countingProcessed = await handleCountingGame(message, client);
       if (countingProcessed) {
@@ -62,14 +68,10 @@ async function handlePrefixCommand(message, client) {
       args = [musicPrefixShortcut, ...args];
     }
 
-    logger.info(`Prefix command detected: ${commandName}, args: ${args.join(', ')}`);
-
     const resolvedCommandName = resolveCommandAlias(commandName);
-    logger.info(`Resolved command name: ${resolvedCommandName}`);
     const command = client.commands.get(resolvedCommandName);
 
     if (!command) {
-      logger.warn(`Command not found: ${resolvedCommandName}`);
       return; 
     }
 
@@ -138,9 +140,11 @@ async function handlePrefixCommand(message, client) {
       return;
     }
 
-    logger.info(`Executing prefix command: ${prefix}${commandName} (resolved to ${resolvedCommandName}) by ${message.author.tag}`);
+    if (client.isSecurityLocked?.(message.guild.id)) return;
+    logger.info(`Executing prefix command: ${command.data.name}`);
     
-    await executePrefixCommand(command, message, args, client, prefix, guildConfig);
+    await withCommandColors(message.guild.id, command.data.name, () =>
+      executePrefixCommand(command, message, args, client, prefix, guildConfig));
   } catch (error) {
     logger.error('Error handling prefix command:', error);
   }

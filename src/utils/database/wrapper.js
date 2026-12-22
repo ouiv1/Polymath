@@ -56,6 +56,16 @@ class DatabaseWrapper {
         this.degradedModeWarningShown = true;
     }
 
+    async getGuildRoleConfig(guildId) {
+        if (!this.isAvailable()) throw new Error('Role policy storage unavailable');
+        return this.db.getGuildRoleConfig(guildId);
+    }
+
+    async getSecurityLocks() {
+        if (!this.isAvailable()) throw new Error('Lock storage unavailable');
+        return this.db.getSecurityLocks();
+    }
+
     async set(key, value, ttl = null) {
         if (this.useFallback) {
             logger.debug(`[DEGRADED] Writing to memory: ${key}`);

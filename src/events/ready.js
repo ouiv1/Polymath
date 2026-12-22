@@ -1,10 +1,10 @@
 import { Events } from "discord.js";
 import { logger, startupLog } from "../utils/logger.js";
 import config from "../config/application.js";
-import { reconcileReactionRoleMessages } from "../services/reactionRoleService.js";
 import { reconcileTicketPanels, reconcileVerificationPanels, reconcileReactionRolePanelHealth } from "../services/panelHealthService.js";
 import { reconcileLevelRoles } from "../services/leveling/levelRoleSyncService.js";
 import { initRiffyAfterReady } from "../services/music/riffySetup.js";
+import { startAlerts } from "../services/alerts/index.js";
 
 export default {
   name: Events.ClientReady,
@@ -13,6 +13,7 @@ export default {
   async execute(client) {
     try {
       client.user.setPresence(config.bot.presence);
+      startAlerts(client);
 
       startupLog(`Ready! Logged in as ${client.user.tag}`);
       startupLog(`Serving ${client.guilds.cache.size} guild(s)`);
@@ -21,11 +22,6 @@ export default {
       if (client.config?.features?.music) {
         initRiffyAfterReady(client);
       }
-
-      const reconciliationSummary = await reconcileReactionRoleMessages(client);
-      startupLog(
-        `Reaction role reconciliation: scanned ${reconciliationSummary.scannedMessages}, removed ${reconciliationSummary.removedMessages}, errors ${reconciliationSummary.errors}`
-      );
 
       const ticketPanelSummary = await reconcileTicketPanels(client);
       startupLog(
@@ -39,7 +35,7 @@ export default {
 
       const reactionRolePanelSummary = await reconcileReactionRolePanelHealth(client);
       startupLog(
-        `Reaction role panel health: scanned ${reactionRolePanelSummary.scannedPanels} panels, healthy ${reactionRolePanelSummary.healthyPanels}, deleted ${reactionRolePanelSummary.deletedPanels}, missing channel ${reactionRolePanelSummary.missingChannels}, recovered ${reactionRolePanelSummary.recoveredIds}, errors ${reactionRolePanelSummary.errors}`
+        `Reaction role panel health: scanned ${reactionRolePanelSummary.scannedPanels} panels, healthy ${reactionRolePanelSummary.healthyPanels}, deleted ${reactionRolePanelSummary.deletedPanels}, missing channel ${reactionRolePanelSummary.missingChannels}, errors ${reactionRolePanelSummary.errors}`
       );
 
       const levelRoleSummary = await reconcileLevelRoles(client);

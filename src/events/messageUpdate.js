@@ -2,6 +2,7 @@ import { Events } from 'discord.js';
 import { logEvent, EVENT_TYPES } from '../services/loggingService.js';
 import { logger } from '../utils/logger.js';
 import { formatLogLine } from '../utils/logging/logEmbeds.js';
+import { auditExcerpt } from '../utils/logPrivacy.js';
 
 const MAX_LOGGED_EDIT_CONTENT_LENGTH = 512;
 
@@ -22,14 +23,10 @@ export default {
         formatLogLine('Message created', `<t:${Math.floor(newMessage.createdTimestamp / 1000)}:R>`),
       ];
 
-      const oldContent = oldMessage.content || '*(empty message)*';
-      const newContent = newMessage.content || '*(empty message)*';
-      const oldContentTruncated = oldContent.length > MAX_LOGGED_EDIT_CONTENT_LENGTH
-        ? `${oldContent.substring(0, MAX_LOGGED_EDIT_CONTENT_LENGTH - 3)}...`
-        : oldContent;
-      const newContentTruncated = newContent.length > MAX_LOGGED_EDIT_CONTENT_LENGTH
-        ? `${newContent.substring(0, MAX_LOGGED_EDIT_CONTENT_LENGTH - 3)}...`
-        : newContent;
+      const fields = process.env.LOG_MESSAGE_CONTENT === 'true' ? [
+        { name: 'Before', value: auditExcerpt(oldMessage.content, MAX_LOGGED_EDIT_CONTENT_LENGTH), inline: true },
+        { name: 'After', value: auditExcerpt(newMessage.content, MAX_LOGGED_EDIT_CONTENT_LENGTH), inline: true },
+      ] : [];
 
       await logEvent({
         client: newMessage.client,
@@ -39,10 +36,7 @@ export default {
           title: 'Message edited',
           lines: metaLines,
           quoted: true,
-          fields: [
-            { name: 'Before', value: oldContentTruncated, inline: true },
-            { name: 'After', value: newContentTruncated, inline: true },
-          ],
+          fields,
           userId: newMessage.author?.id,
           channelId: newMessage.channel.id,
         }

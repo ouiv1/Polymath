@@ -4,7 +4,7 @@ import { logger } from '../../utils/logger.js';
 import { handleInteractionError, createError, ErrorTypes } from '../../utils/errorHandler.js';
 import { getColor } from '../../config/bot.js';
 import { logEvent, EVENT_TYPES } from '../../services/loggingService.js';
-import { getReactionRoleMessage } from '../../services/reactionRoleService.js';
+import { getReactionRoleMessage, roleAccessCheck } from '../../services/reactionRoleService.js';
 
 export async function handleReactionRolesSelectMenu(interaction, client) {
     try {
@@ -58,84 +58,40 @@ export async function handleReactionRolesSelectMenu(interaction, client) {
             );
         }
 
-        const botRolePosition = me.roles.highest.position;
-
-        const availableRoleIds = Array.isArray(reactionRoleData.roles)
-            ? reactionRoleData.roles
-            : (typeof reactionRoleData.roles === 'object' ? Object.values(reactionRoleData.roles) : []);
-
+        const availableRoleIds = reactionRoleData.roles;
+        if (reactionRoleData.channelId !== interaction.channelId ||
+            selectedRoleIds.some(id => !availableRoleIds.includes(id))) {
+            return interaction.editReply('This panel has changed. Please make your selection again.');
+        }
         const addedRoles = [];
         const removedRoles = [];
         const skippedRoles = [];
+        const checkRole = await roleAccessCheck(client, interaction.guild, { selfService: true });
 
-        for (const roleId of selectedRoleIds) {
-            if (!availableRoleIds.includes(roleId)) {
-                logger.warn(`Role ${roleId} not in available roles for message ${interaction.message.id}`);
-                continue;
-            }
-
+        for (const roleId of availableRoleIds) {
+            const selected = selectedRoleIds.includes(roleId);
+            if (selected === member.roles.cache.has(roleId)) continue;
             const role = interaction.guild.roles.cache.get(roleId);
-            if (!role) {
-                logger.warn(`Role ${roleId} not found in guild ${interaction.guildId}`);
+            // Roles may have gained privileges since this panel was created.
+            if (checkRole(role)) {
                 skippedRoles.push(roleId);
                 continue;
             }
-
-            const roleHasDangerousPermissions = role.permissions.has([
-                'Administrator',
-                'ManageGuild',
-                'ManageRoles',
-                'ManageChannels',
-                'ManageWebhooks',
-                'BanMembers',
-                'KickMembers',
-                'MentionEveryone'
-            ]);
-
-            if (role.managed || roleHasDangerousPermissions) {
-                logger.warn(`Blocked self-assignment for protected role ${role.name} (${roleId})`);
-                skippedRoles.push(role.name);
-                continue;
-            }
-
-            if (role.position >= botRolePosition) {
-                logger.warn(`Cannot assign role ${role.name} (${roleId}), hierarchy issue`);
-                skippedRoles.push(role.name);
-                continue;
-            }
-
-            if (!member.roles.cache.has(roleId)) {
-                try {
+            try {
+                if (selected) {
                     await member.roles.add(role);
                     addedRoles.push(role.name);
-                    logger.debug(`Added role ${role.name} to ${member.user.tag}`);
-                } catch (roleError) {
-                    logger.error(`Failed to add role ${role.name} to ${member.user.tag}:`, roleError);
-                    skippedRoles.push(role.name);
-                }
-            }
-        }
-
-        for (const roleId of availableRoleIds) {
-            if (selectedRoleIds.includes(roleId)) continue;
-
-            const role = interaction.guild.roles.cache.get(roleId);
-            if (!role) continue;
-
-            if (role.position >= botRolePosition) continue;
-
-            if (member.roles.cache.has(roleId)) {
-                try {
+                } else {
                     await member.roles.remove(role);
                     removedRoles.push(role.name);
-                    logger.debug(`Removed role ${role.name} from ${member.user.tag}`);
-                } catch (roleError) {
-                    logger.error(`Failed to remove role ${role.name} from ${member.user.tag}:`, roleError);
                 }
+            } catch (roleError) {
+                logger.error(`Could not change role ${roleId} for ${member.id}`, roleError);
+                skippedRoles.push(roleId);
             }
         }
 
-        let description = '🎭 **Roles updated successfully!**\n\n';
+        let description = '🦇 **Your roles**\n\n';
 
         if (addedRoles.length > 0) {
             description += `✅ **Added:** ${addedRoles.map(name => `**${name}**`).join(', ')}\n`;
@@ -178,12 +134,12 @@ export async function handleReactionRolesSelectMenu(interaction, client) {
                             },
                             ...(addedRoles.length > 0 ? [{
                                 name: '✅ Roles Added',
-                                value: addedRoles.join(', '),
+                                value: addedRoles.join(', ').slice(0, 1024),
                                 inline: false
                             }] : []),
                             ...(removedRoles.length > 0 ? [{
                                 name: '❌ Roles Removed',
-                                value: removedRoles.join(', '),
+                                value: removedRoles.join(', ').slice(0, 1024),
                                 inline: false
                             }] : [])
                         ]

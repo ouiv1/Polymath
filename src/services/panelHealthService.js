@@ -1,5 +1,4 @@
 import { logger } from '../utils/logger.js';
-import { getReactionRoleKey } from '../utils/database/keys.js';
 import { getGuildConfig, setGuildConfig, patchGuildConfig } from './config/guildConfig.js';
 import {
     getTicketPanelStatus,
@@ -13,15 +12,6 @@ async function persistVerificationMessageId(client, guildId, config, messageId) 
     await patchGuildConfig(client, guildId, {
         verification: { ...config.verification, messageId },
     });
-}
-
-async function persistReactionRoleMessageId(client, guildId, panelData, messageId) {
-    if (!messageId || panelData.messageId === messageId) return;
-    const oldKey = getReactionRoleKey(guildId, panelData.messageId);
-    panelData.messageId = messageId;
-    const newKey = getReactionRoleKey(guildId, messageId);
-    await client.db.set(newKey, panelData);
-    await client.db.delete(oldKey).catch(() => {});
 }
 
 export async function reconcileTicketPanels(client) {
@@ -121,7 +111,6 @@ export async function reconcileReactionRolePanelHealth(client) {
         healthyPanels: 0,
         deletedPanels: 0,
         missingChannels: 0,
-        recoveredIds: 0,
         errors: 0,
     };
 
@@ -138,11 +127,6 @@ export async function reconcileReactionRolePanelHealth(client) {
 
                 const panelStatus = await getReactionRolePanelStatus(client, guild, panelData);
 
-                if (panelStatus.recoveredId) {
-                    summary.recoveredIds += 1;
-                    await persistReactionRoleMessageId(client, guild.id, panelData, panelStatus.recoveredId);
-                }
-
                 if (panelStatus.exists) {
                     summary.healthyPanels += 1;
                 } else if (panelStatus.reason === 'channel_missing') {
@@ -155,6 +139,9 @@ export async function reconcileReactionRolePanelHealth(client) {
                     logger.warn(
                         `Reaction role panel deleted for guild ${guild.id} — repost from /reactroles dashboard`,
                     );
+                } else {
+                    summary.errors += 1;
+                    logger.warn(`Unable to check role panel ${panelData.messageId} in guild ${guild.id}`);
                 }
             }
         } catch (error) {

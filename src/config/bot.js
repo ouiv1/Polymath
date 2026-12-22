@@ -23,8 +23,8 @@ export const botConfig = {
     // 5 = Competing
     activities: [
       {
-        name: "RELL SEAS WE NEED YOU", // required by Discord API, not shown in the client
-        state: "RELL SEAS WE NEED YOU",     // this is what people actually see
+        name: "Polymath",
+        state: "🦇 Keeping watch after dark  •  /help",
         type: 4,               // Custom
       },
     ],
@@ -93,19 +93,19 @@ export const botConfig = {
   embeds: {
     colors: {
       // Main brand colors.
-      primary: "#336699",
-      secondary: "#2F3136",
+      primary: "#980C30",
+      secondary: "#471026",
 
       // Standard status colors for success/error/warning/info messages.
-      success: "#57F287",
-      error: "#ED4245",
-      warning: "#FEE75C",
-      info: "#3498DB",
+      success: "#56AF99",
+      error: "#F04154",
+      warning: "#E8AF65",
+      info: "#B01843",
 
       // Neutral utility colors.
-      light: "#FFFFFF",
-      dark: "#202225",
-      gray: "#99AAB5",
+      light: "#FFE9DC",
+      dark: "#160B12",
+      gray: "#B998A5",
 
       // Discord-style palette shortcuts.
       blurple: "#5865F2",
@@ -128,7 +128,7 @@ export const botConfig = {
       },
       economy: "#F1C40F",
       birthday: "#E91E63",
-      moderation: "#9B59B6",
+      moderation: "#7F0D28",
 
       // Ticket priority color mapping.
       priority: {
@@ -141,7 +141,7 @@ export const botConfig = {
     },
     footer: {
       // Default footer text used in bot embeds.
-      text: "Titan Bot",
+      text: "Polymath  •  The Crimson Court",
       // Footer icon URL (null = no icon).
       icon: null,
     },
@@ -372,7 +372,7 @@ export const botConfig = {
     // Welcome template posted when a user joins.
     // Placeholders: {user}, {server}, {memberCount}
     defaultWelcomeMessage:
-      "Welcome {user} to {server}! We now have {memberCount} members!",
+      "Welcome to {server}, {user}. The court now has {memberCount} members.",
     // Goodbye template posted when a user leaves.
     // Placeholders: {user}, {memberCount}
     defaultGoodbyeMessage:

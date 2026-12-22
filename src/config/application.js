@@ -60,13 +60,9 @@ const appConfig = {
   api: {
     port: process.env.PORT || 3000,
     cors: {
-      origin: process.env.CORS_ORIGIN?.split(",") || "*",
-      methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+      origin: process.env.CORS_ORIGIN?.split(",") || [],
+      methods: ["GET", "POST", "OPTIONS"],
       allowedHeaders: ["Content-Type", "Authorization"],
-    },
-    rateLimit: {
-      windowMs: 15 * 60 * 1000,
-      max: 100,
     },
   },
 

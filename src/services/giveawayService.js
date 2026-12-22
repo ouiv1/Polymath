@@ -4,6 +4,7 @@ import { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlag
 import { logger } from '../utils/logger.js';
 import { TitanBotError, ErrorTypes } from '../utils/errorHandler.js';
 import { getColor, botConfig } from '../config/bot.js';
+import { targetEmbed } from './embedColors.js';
 import { getEndedGiveaways, markGiveawayEnded } from '../utils/database.js';
 import { checkRateLimit, getRateLimitStatus } from '../utils/rateLimiter.js';
 import { logEvent, EVENT_TYPES } from './loggingService.js';
@@ -160,7 +161,7 @@ export function createGiveawayEmbed(giveaway, status, winners = []) {
 
         embed.setTimestamp();
         
-        return embed;
+        return targetEmbed(embed, 'giveaway');
     } catch (error) {
         logger.error('Error creating giveaway embed:', error);
         throw new TitanBotError(

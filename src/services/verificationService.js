@@ -1,6 +1,7 @@
 // verificationService.js
 
-import { PermissionFlagsBits } from 'discord.js';
+import { managedRoleRestriction } from './reactionRoleService.js';
+import { targetEmbed } from './embedColors.js';
 import { botConfig } from '../config/bot.js';
 import { logger } from '../utils/logger.js';
 import { getGuildConfig, setGuildConfig } from './config/guildConfig.js';
@@ -69,12 +70,12 @@ export async function verifyUser(client, guildId, userId, options = {}) {
         await validateVerificationSetup(guild, guildConfig.verification);
 
         const verifiedRole = guild.roles.cache.get(guildConfig.verification.roleId);
-        const canAssignRole = await validateBotCanAssignRole(guild, verifiedRole.id);
+        const canAssignRole = await validateBotCanAssignRole(guild, verifiedRole.id, client);
         if (!canAssignRole) {
             throw createError(
                 'Bot cannot assign verified role',
                 ErrorTypes.PERMISSION,
-                "I can't assign the verified role. Please check my **Manage Roles** permission and role hierarchy.",
+                "I can't assign the verified role. Please check the role policy, Manage Roles permission and role hierarchy.",
                 { guildId, roleId: verifiedRole.id }
             );
         }
@@ -214,7 +215,7 @@ export async function autoVerifyOnJoin(client, guild, member, verificationConfig
 
         const verifiedRole = guild.roles.cache.get(autoVerifyRoleId);
 
-        const canAssign = await validateBotCanAssignRole(guild, verifiedRole.id);
+        const canAssign = await validateBotCanAssignRole(guild, verifiedRole.id, client);
         if (!canAssign) {
             logger.warn('Cannot auto-verify: bot cannot assign role', {
                 guildId: guild.id,
@@ -336,12 +337,12 @@ export async function removeVerification(client, guildId, userId, options = {}) 
             );
         }
 
-        const canAssignRole = await validateBotCanAssignRole(guild, verifiedRole.id);
+        const canAssignRole = await validateBotCanAssignRole(guild, verifiedRole.id, client);
         if (!canAssignRole) {
             throw createError(
                 'Bot cannot manage verified role',
                 ErrorTypes.PERMISSION,
-                "I can't remove the verified role right now. Please check my **Manage Roles** permission and role hierarchy.",
+                "I can't remove the verified role right now. Please check the role policy, Manage Roles permission and role hierarchy.",
                 { guildId, roleId: verifiedRole.id }
             );
         }
@@ -446,46 +447,11 @@ export async function validateVerificationSetup(guild, verificationConfig) {
     return true;
 }
 
-export async function validateBotCanAssignRole(guild, roleId) {
+export async function validateBotCanAssignRole(guild, roleId, client = guild.client) {
     const role = guild.roles.cache.get(roleId);
-    
-    if (!role) {
-        logger.warn('Cannot assign role - role not found', {
-            guildId: guild.id,
-            roleId
-        });
-        return false;
-    }
-
-    const botMember = guild.members.me;
-    if (!botMember) {
-        logger.warn('Cannot assign role - bot member not found in guild cache', {
-            guildId: guild.id,
-            roleId
-        });
-        return false;
-    }
-
-    if (!botMember.permissions.has(PermissionFlagsBits.ManageRoles)) {
-        logger.warn('Cannot assign role - missing ManageRoles permission', {
-            guildId: guild.id,
-            roleId
-        });
-        return false;
-    }
-
-    const botHighest = botMember.roles.highest;
-    if (role.position >= botHighest.position) {
-        logger.warn('Cannot assign role - role hierarchy issue', {
-            guildId: guild.id,
-            roleId,
-            rolePosition: role.position,
-            botHighestPosition: botHighest.position
-        });
-        return false;
-    }
-
-    return true;
+    const denied = await managedRoleRestriction(client, guild, role, { selfService: true });
+    if (denied) logger.warn('Verification role unavailable', { guildId: guild.id, roleId, denied });
+    return !denied;
 }
 
 function evaluateAutoVerifyCriteria(member, autoVerifyConfig) {
@@ -578,7 +544,7 @@ async function sendAutoVerifyNotification(member, role, guild) {
             color: 'success'
         });
 
-        await member.send({ embeds: [embed] });
+        await member.send({ embeds: [targetEmbed(embed, 'verification', guild.id)] });
     } catch (error) {
         logger.debug('Could not send auto-verify DM notification', {
             userId: member.id,

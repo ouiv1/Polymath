@@ -48,34 +48,28 @@ const validatedTables = Object.fromEntries(
 
 const DEFAULT_POSTGRES_URL = 'postgresql://localhost:5432/titanbot';
 
+function databaseUrl() {
+    const raw = (process.env.POSTGRES_URL || process.env.DATABASE_URL || '').trim();
+    if (!raw || raw === DEFAULT_POSTGRES_URL) return null;
+    if (!URL.canParse(raw) || !/^postgres(ql)?:\/\//i.test(raw)) throw new Error('Invalid PostgreSQL URL');
+    return new URL(raw);
+}
+
 export function resolveSslConfig() {
-    const sslEnv = process.env.POSTGRES_SSL?.toLowerCase();
-    if (sslEnv === 'false' || sslEnv === '0') {
-        return false;
-    }
-    if (sslEnv === 'true' || sslEnv === '1') {
-        return { rejectUnauthorized: false };
-    }
-
-    const url = process.env.POSTGRES_URL || process.env.DATABASE_URL || '';
-    if (/sslmode=(require|verify-ca|verify-full|prefer)/i.test(url)) {
-        return { rejectUnauthorized: false };
-    }
-
-    if (process.env.RAILWAY_ENVIRONMENT || process.env.RAILWAY_PROJECT_ID) {
-        return { rejectUnauthorized: false };
-    }
-
-    if (process.env.NODE_ENV === 'production') {
-        return { rejectUnauthorized: false };
-    }
-
-    return false;
+    const url = databaseUrl();
+    const host = (url?.hostname || process.env.POSTGRES_HOST || 'localhost').toLowerCase();
+    const local = ['localhost', '127.0.0.1', '::1', '[::1]'].includes(host);
+    const internal = host.endsWith('.railway.internal') || (host === 'db' && process.env.POLYMATH_COMPOSE === 'true');
+    const off = ['false', '0'].includes(process.env.POSTGRES_SSL?.trim().toLowerCase());
+    if (off && !local && !internal) throw new Error('External PostgreSQL connections require verified TLS');
+    if (off || (local && !url && !process.env.POSTGRES_SSL && process.env.NODE_ENV !== 'production')) return false;
+    const ca = process.env.POSTGRES_CA_CERT?.trim().replaceAll('\\n', '\n');
+    return { rejectUnauthorized: true, ...(ca ? { ca } : {}) };
 }
 
 export function resolvePostgresPoolConfig() {
     const ssl = resolveSslConfig();
-    const url = (process.env.POSTGRES_URL || process.env.DATABASE_URL || '').trim();
+    const url = databaseUrl();
     const sharedOptions = {
         max: parseInt(process.env.POSTGRES_MAX_CONNECTIONS) || 20,
         min: parseInt(process.env.POSTGRES_MIN_CONNECTIONS) || 2,
@@ -88,8 +82,13 @@ export function resolvePostgresPoolConfig() {
         ssl,
     };
 
-    if (url && url !== DEFAULT_POSTGRES_URL) {
-        return { connectionString: url, ...sharedOptions };
+    if (url) {
+        // pg parses URL options after explicit settings. Prevent URL parameters
+        // from replacing the TLS policy, the host, or the configured CA.
+        for (const key of [...url.searchParams.keys()]) {
+            if (/^(ssl.*|uselibpqcompat|host|hostaddr)$/i.test(key)) url.searchParams.delete(key);
+        }
+        return { connectionString: url.href, ...sharedOptions };
     }
 
     return {

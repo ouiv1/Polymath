@@ -13,7 +13,20 @@ const DANGEROUS_PERMISSIONS = [
     'ManageChannels',
     'ManageWebhooks',
     'BanMembers',
-    'KickMembers'
+    'KickMembers',
+    'ModerateMembers',
+    'ManageMessages',
+    'ManageThreads',
+    'ManageNicknames',
+    'ManageGuildExpressions',
+    'ManageEvents',
+    'MentionEveryone',
+    'MuteMembers',
+    'DeafenMembers',
+    'MoveMembers',
+    'ViewAuditLog',
+    'PinMessages',
+    'BypassSlowmode'
 ];
 
 function validateGuildId(guildId) {
@@ -50,14 +63,85 @@ function validateRoleId(roleId) {
 }
 
 export function hasDangerousPermissions(role) {
-    if (!role || !role.permissions) return false;
-    
-    for (const permission of DANGEROUS_PERMISSIONS) {
-        if (role.permissions.has(permission)) {
-            return true;
-        }
+    if (!role?.permissions || role.permissions.any(DANGEROUS_PERMISSIONS)) return true;
+    for (const channel of role.guild.channels.cache.values()) {
+        if (channel.permissionOverwrites?.cache.get(role.id)?.allow.any(DANGEROUS_PERMISSIONS)) return true;
     }
     return false;
+}
+
+export function roleRestriction(guild, role, actor = null) {
+    if (!role || role.guild.id !== guild.id) return 'Choose a role in this server.';
+    if (role.id === guild.id || role.managed) return 'Choose a regular role, excluding @everyone and managed roles.';
+    const bot = guild.members.me;
+    if (!bot?.permissions.has('ManageRoles') || bot.roles.highest.comparePositionTo(role) <= 0) {
+        return 'Polymath needs Manage Roles and a role above the selected role.';
+    }
+    if (actor && actor.id !== guild.ownerId && actor.roles.highest.comparePositionTo(role) <= 0) {
+        return 'Choose a role below your highest role.';
+    }
+    if (hasDangerousPermissions(role)) return 'This role has sensitive permissions.';
+    return null;
+}
+
+function opensPrivateChannel(guild, role) {
+    const everyone = guild.roles.everyone;
+    if (!everyone || !guild.channels?.cache) return true;
+    for (const channel of guild.channels.cache.values()) {
+        if (channel.isThread?.()) continue; // Parent channel carries the role overwrites.
+        const publicView = channel.permissionsFor?.(everyone);
+        if (!publicView) return true;
+        if (publicView.has('ViewChannel')) continue;
+        const roleView = channel.permissionsFor(role);
+        if (!roleView || roleView.has('ViewChannel')) return true;
+    }
+    return false;
+}
+
+// One strict config read per panel interaction. Ordinary config reads may return
+// defaults during a storage outage, which cannot authorize a role change.
+export async function roleAccessCheck(client, guild, { actor = null, selfService = false } = {}) {
+    const unavailable = 'Role settings are unavailable. Try again when the database is connected.';
+    const locked = 'Role changes are paused by the server security lock.';
+    if (!guild || client?.isSecurityLocked?.(guild.id)) return () => locked;
+    try {
+        const config = await client.db.getGuildRoleConfig(guild.id);
+        if (!config || typeof config !== 'object' || Array.isArray(config)) return () => unavailable;
+        const protectedIds = (process.env.PROTECTED_ROLE_IDS || '').split(',').map(id => id.trim()).filter(Boolean);
+        for (const role of [config.modRole, config.adminRole]) {
+            if (role != null && role !== '') protectedIds.push(typeof role === 'string' ? role : role.id);
+        }
+        if (protectedIds.some(id => typeof id !== 'string' || !/^\d{17,20}$/.test(id))) return () => unavailable;
+        return role => {
+            if (client.isSecurityLocked?.(guild.id)) return locked;
+            if (protectedIds.includes(role?.id)) return 'This role is protected by server policy.';
+            const restriction = roleRestriction(guild, role, actor);
+            if (restriction) return restriction;
+            if (selfService && opensPrivateChannel(guild, role)) {
+                return 'Choose a public role that does not grant access to private channels.';
+            }
+            return null;
+        };
+    } catch (error) {
+        logger.warn('Role policy unavailable', { guildId: guild.id, reason: error.message });
+        return () => unavailable;
+    }
+}
+
+export async function managedRoleRestriction(client, guild, role, options) {
+    const check = await roleAccessCheck(client, guild, options);
+    return check(role);
+}
+
+// Older records keyed roles by emoji. Keep the existing role IDs when they are edited.
+function normalizePanel(panel) {
+    if (!panel || Array.isArray(panel.roles)) return panel;
+    const entries = Object.entries(panel.roles || {});
+    return {
+        ...panel,
+        roles: [...new Set(entries.map(([, id]) => id))],
+        emojis: Object.fromEntries(entries.map(([emoji, id]) => [id, emoji])),
+    };
 }
 
 async function validateRoleSafety(client, guildId, roleId) {
@@ -81,22 +165,13 @@ async function validateRoleSafety(client, guildId, roleId) {
         );
     }
 
-    if (hasDangerousPermissions(role)) {
+    const restriction = await managedRoleRestriction(client, guild, role, { selfService: true });
+    if (restriction) {
         throw createError(
-            `Dangerous role permission detected: ${roleId}`,
+            `Protected role: ${roleId}`,
             ErrorTypes.PERMISSION,
-            'For security reasons, high-privilege roles cannot be assigned through reaction roles.',
-            { guildId, roleId, roleName: role.name, dangerousPermissions: DANGEROUS_PERMISSIONS }
-        );
-    }
-
-    const botHighestRole = guild.members.me?.roles?.highest;
-    if (!botHighestRole || role.position >= botHighestRole.position) {
-        throw createError(
-            `Role above bot hierarchy: ${roleId}`,
-            ErrorTypes.PERMISSION,
-            'I cannot assign this role because it is equal to or above my highest role.',
-            { guildId, roleId, rolePosition: role.position, botRolePosition: botHighestRole?.position }
+            restriction,
+            { guildId, roleId }
         );
     }
 }
@@ -108,7 +183,7 @@ export async function getReactionRoleMessage(client, guildId, messageId) {
         
         const key = getReactionRoleKey(guildId, messageId);
         const data = await client.db.get(key);
-        return data || null;
+        return normalizePanel(data?.value ?? data) || null;
     } catch (error) {
         if (error.name === 'TitanBotError') {
             throw error;
@@ -123,7 +198,7 @@ export async function getReactionRoleMessage(client, guildId, messageId) {
     }
 }
 
-export async function createReactionRoleMessage(client, guildId, channelId, messageId, roleIds) {
+export async function createReactionRoleMessage(client, guildId, channelId, messageId, roleIds, emojis = {}, color = null) {
     try {
         validateGuildId(guildId);
         validateMessageId(messageId);
@@ -165,11 +240,13 @@ export async function createReactionRoleMessage(client, guildId, channelId, mess
             channelId,
             messageId,
             roles: roleIds,
+            emojis,
+            color,
             createdAt: new Date().toISOString()
         };
         
         const key = getReactionRoleKey(guildId, messageId);
-        await client.db.set(key, reactionRoleData);
+        if (await client.db.set(key, reactionRoleData) === false) throw new Error('Panel save failed');
         
         logger.info(`Created reaction role message ${messageId} in guild ${guildId} with ${roleIds.length} roles`);
         return reactionRoleData;
@@ -199,10 +276,16 @@ export async function addReactionRole(client, guildId, messageId, emoji, roleId)
             messageId,
             guildId,
             channelId: '',
-            roles: {}
+            roles: []
         };
 
-        data.roles[emoji] = roleId;
+        if (!data.roles.includes(roleId)) {
+            if (data.roles.length >= MAX_ROLES_PER_MESSAGE) {
+                throw createError('Panel full', ErrorTypes.VALIDATION, 'A panel can contain up to 25 roles.');
+            }
+            data.roles.push(roleId);
+        }
+        data.emojis = { ...data.emojis, [roleId]: emoji };
         
         await client.db.set(key, data);
         logger.info(`Added reaction role for emoji ${emoji} to message ${messageId} in guild ${guildId}`);
@@ -260,11 +343,13 @@ export async function removeReactionRole(client, guildId, messageId, emoji) {
         const key = getReactionRoleKey(guildId, messageId);
         const data = await getReactionRoleMessage(client, guildId, messageId);
         
-        if (!data || !data.roles[emoji]) {
+        const roleId = data?.roles.find(id => data.emojis?.[id] === emoji);
+        if (!roleId) {
             return false;
         }
 
-        delete data.roles[emoji];
+        data.roles = data.roles.filter(id => id !== roleId);
+        delete data.emojis[roleId];
 
         if (Object.keys(data.roles).length === 0) {
             await client.db.delete(key);
@@ -349,7 +434,7 @@ export async function getAllReactionRoleMessages(client, guildId) {
                     }
                     
                     if (actualData && actualData.messageId && actualData.channelId) {
-                        messages.push(actualData);
+                        messages.push(normalizePanel(actualData));
                     } else if (actualData) {
                         logger.warn(`Skipping malformed reaction role data for guild ${guildId}:`, actualData);
                     }
@@ -412,85 +497,5 @@ export async function setReactionRoleChannel(client, guildId, messageId, channel
             'Failed to update reaction role channel. Please try again.',
             { guildId, messageId, channelId, originalError: error.message }
         );
-    }
-}
-
-export async function reconcileReactionRoleMessages(client, guildId = null) {
-    const summary = {
-        scannedGuilds: 0,
-        scannedMessages: 0,
-        removedMessages: 0,
-        errors: 0
-    };
-
-    try {
-        const targetGuildIds = guildId
-            ? [guildId]
-            : Array.from(client.guilds.cache.keys());
-
-        for (const targetGuildId of targetGuildIds) {
-            summary.scannedGuilds += 1;
-
-            let reactionRoleMessages = [];
-            try {
-                reactionRoleMessages = await getAllReactionRoleMessages(client, targetGuildId);
-            } catch (error) {
-                summary.errors += 1;
-                logger.warn(`Failed to fetch reaction role messages for reconciliation in guild ${targetGuildId}:`, error);
-                continue;
-            }
-
-            if (!reactionRoleMessages.length) {
-                continue;
-            }
-
-            const guild = client.guilds.cache.get(targetGuildId) || await client.guilds.fetch(targetGuildId).catch(() => null);
-            if (!guild) {
-                for (const reactionRoleMessage of reactionRoleMessages) {
-                    summary.scannedMessages += 1;
-                    await client.db.delete(getReactionRoleKey(targetGuildId, reactionRoleMessage.messageId));
-                    summary.removedMessages += 1;
-                }
-                logger.info(`Removed ${reactionRoleMessages.length} stale reaction role message(s) for unavailable guild ${targetGuildId}`);
-                continue;
-            }
-
-            for (const reactionRoleMessage of reactionRoleMessages) {
-                summary.scannedMessages += 1;
-
-                try {
-                    const channel = guild.channels.cache.get(reactionRoleMessage.channelId)
-                        || await guild.channels.fetch(reactionRoleMessage.channelId).catch(() => null);
-
-                    if (!channel || !channel.isTextBased?.()) {
-                        await client.db.delete(getReactionRoleKey(targetGuildId, reactionRoleMessage.messageId));
-                        summary.removedMessages += 1;
-                        continue;
-                    }
-
-                    const message = await channel.messages.fetch(reactionRoleMessage.messageId).catch(() => null);
-                    if (!message) {
-                        await client.db.delete(getReactionRoleKey(targetGuildId, reactionRoleMessage.messageId));
-                        summary.removedMessages += 1;
-                    }
-                } catch (messageCheckError) {
-                    summary.errors += 1;
-                    logger.warn(
-                        `Failed to validate reaction role message ${reactionRoleMessage.messageId} during reconciliation:`,
-                        messageCheckError
-                    );
-                }
-            }
-        }
-
-        logger.info(
-            `Reaction role reconciliation complete: scanned ${summary.scannedMessages} message(s) across ${summary.scannedGuilds} guild(s), removed ${summary.removedMessages}, errors ${summary.errors}`
-        );
-
-        return summary;
-    } catch (error) {
-        logger.error('Unexpected error during reaction role reconciliation:', error);
-        summary.errors += 1;
-        return summary;
     }
 }

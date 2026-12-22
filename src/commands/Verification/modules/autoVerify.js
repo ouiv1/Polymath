@@ -1,3 +1,4 @@
+import { managedRoleRestriction } from '../../../services/reactionRoleService.js';
 import { botConfig, getColor } from '../../../config/bot.js';
 import { SlashCommandBuilder, PermissionFlagsBits, MessageFlags } from 'discord.js';
 import { createEmbed, errorEmbed, successEmbed, infoEmbed } from '../../../utils/embeds.js';
@@ -56,6 +57,9 @@ export default {
 
     async execute(interaction, config, client) {
         const wrappedExecute = withErrorHandling(async () => {
+            if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
+                throw createError('Auto-verification access denied', ErrorTypes.PERMISSION, 'You need Manage Server to configure verification.');
+            }
             const subcommand = interaction.options.getSubcommand();
             const guild = interaction.guild;
 
@@ -106,42 +110,8 @@ async function handleSetup(interaction, guild, client) {
             );
         }
 
-        const botMember = guild.members.me;
-        if (!botMember) {
-            throw createError(
-                'Bot member not found in guild cache',
-                ErrorTypes.CONFIGURATION,
-                'I could not verify my permissions in this server. Please try again in a moment.',
-                { guildId: guild.id }
-            );
-        }
-
-        if (!botMember.permissions.has(PermissionFlagsBits.ManageRoles)) {
-            throw createError(
-                'Missing ManageRoles permission',
-                ErrorTypes.PERMISSION,
-                "I need the 'Manage Roles' permission to assign auto-verify roles.",
-                { guildId: guild.id }
-            );
-        }
-
-        if (targetRole.id === guild.id || targetRole.managed) {
-            throw createError(
-                'Invalid auto-verify role selected',
-                ErrorTypes.VALIDATION,
-                'Please choose a normal assignable role (not @everyone or an integration-managed role).',
-                { guildId: guild.id, roleId: targetRole.id, managed: targetRole.managed }
-            );
-        }
-
-        if (targetRole.position >= botMember.roles.highest.position) {
-            throw createError(
-                'Role hierarchy error for auto-verify setup',
-                ErrorTypes.PERMISSION,
-                'The selected auto-verify role must be below my highest role in the server role hierarchy.',
-                { guildId: guild.id, roleId: targetRole.id, rolePosition: targetRole.position, botRolePosition: botMember.roles.highest.position }
-            );
-        }
+        const denied = await managedRoleRestriction(client, guild, targetRole, { actor: interaction.member, selfService: true });
+        if (denied) throw createError('Invalid auto-verification role', ErrorTypes.PERMISSION, denied);
 
         validateAutoVerifyCriteria(criteria, criteria === 'account_age' ? accountAgeDays : 1);
         

@@ -8,8 +8,7 @@ import { EXPECTED_SCHEMA_LABEL, EXPECTED_SCHEMA_VERSION } from '../src/config/da
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.join(__dirname, '..', '.env') });
 
-// Imported after dotenv.config so resolveSslConfig sees the loaded env vars.
-const { resolveSslConfig } = await import('../src/config/database/postgres.js');
+const { resolvePostgresPoolConfig } = await import('../src/config/database/postgres.js');
 // The schema is the single source of truth shared with the runtime auto-create
 // path (src/utils/postgresDatabase.js), so this script can never diverge from it.
 const {
@@ -22,10 +21,7 @@ const { assertAllowlistedIdentifier, quoteIdentifier } = await import('../src/ut
 
 const { Pool } = pg;
 
-const pool = new Pool({
-  connectionString: process.env.POSTGRES_URL,
-  ssl: resolveSslConfig(),
-});
+const pool = new Pool(resolvePostgresPoolConfig());
 
 const migrationTable = process.env.POSTGRES_MIGRATION_TABLE || 'schema_migrations';
 const migrationTablePattern = /^[a-z_][a-z0-9_]*$/;

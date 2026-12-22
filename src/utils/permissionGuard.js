@@ -3,7 +3,7 @@
 import { PermissionFlagsBits } from 'discord.js';
 import { logger } from './logger.js';
 import { replyUserError, ErrorTypes } from './errorHandler.js';
-import { isBotOwner, getBotMessage } from '../config/bot.js';
+import { getBotMessage } from '../config/bot.js';
 
 /**
  * Read default_member_permissions from a SlashCommandBuilder (or its JSON).
@@ -14,7 +14,7 @@ export function getCommandDefaultPermissions(commandData) {
   const json = commandData?.toJSON?.() ?? commandData;
   const value = json?.default_member_permissions;
 
-  if (value == null || value === '0') {
+  if (value == null) {
     return null;
   }
 
@@ -58,7 +58,7 @@ export function memberHasConfiguredModeratorRole(member, guildConfig) {
 }
 
 /**
- * Whether a member may run a moderation command (native Discord perm or configured modRole).
+ * A moderator role can identify staff but cannot replace a required Discord permission.
  * @param {import('discord.js').GuildMember | null | undefined} member
  * @param {object | null | undefined} guildConfig
  * @param {bigint | bigint[] | null} [requiredPermissions]
@@ -69,24 +69,20 @@ export function memberHasModerationCommandAccess(member, guildConfig, requiredPe
     return false;
   }
 
-  if (member.guild?.ownerId === member.id) {
+  if (member.id && member.guild?.ownerId === member.id) {
     return true;
   }
 
-  if (member.permissions.has(PermissionFlagsBits.Administrator)) {
-    return true;
+  if (requiredPermissions != null) {
+    return member.permissions?.has?.(requiredPermissions) === true;
   }
 
-  if (requiredPermissions != null && member.permissions.has(requiredPermissions)) {
-    return true;
-  }
-
-  return memberHasConfiguredModeratorRole(member, guildConfig);
+  return isAdmin(member) || memberHasConfiguredModeratorRole(member, guildConfig);
 }
 
 /**
  * Whether a guild member satisfies a command's default_member_permissions bitfield.
- * Guild owners always pass. Moderation commands also accept the configured modRole.
+ * Guild owners always pass. All moderation commands require their declared permissions.
  * @param {import('discord.js').GuildMember | null | undefined} member
  * @param {bigint | null} permissionBitfield
  * @param {{ guildConfig?: object | null, commandCategory?: string | null }} [options]
@@ -102,6 +98,10 @@ export function memberMeetsCommandPermissions(member, permissionBitfield, option
   }
 
   const { guildConfig = null, commandCategory = null } = options;
+
+  if (permissionBitfield === 0n) {
+    return member.id === member.guild?.ownerId || member.permissions?.has?.(PermissionFlagsBits.Administrator) === true;
+  }
 
   if (isModerationCategory(commandCategory)) {
     return memberHasModerationCommandAccess(member, guildConfig, permissionBitfield);
@@ -149,10 +149,6 @@ export async function checkModerationPermissions(
  * @returns {Promise<boolean>} true when the member may proceed
  */
 export async function enforceDefaultCommandPermissions(interaction, command, context = {}) {
-  if (isBotOwner(interaction.user?.id)) {
-    return true;
-  }
-
   const requiredPermissions = getCommandDefaultPermissions(command?.data);
   if (requiredPermissions == null) {
     return true;
@@ -177,7 +173,7 @@ export async function enforceDefaultCommandPermissions(interaction, command, con
     },
   });
 
-  logger.warn('[PERMISSION_DENIED] Prefix command blocked by default_member_permissions', {
+  logger.warn('[PERMISSION_DENIED] Command blocked by default_member_permissions', {
     userId: interaction.user?.id,
     guildId: interaction.guildId,
     command: commandName,

@@ -54,6 +54,9 @@ export function formatPanelStatusField(panelStatus, { repostHint = 'Repost Panel
     if (panelStatus.reason === 'channel_missing') {
         return '⚠️ Panel channel missing or deleted';
     }
+    if (panelStatus.reason === 'unavailable') {
+        return 'Unable to read this panel. Check channel permissions and try again.';
+    }
 
     if (panelStatus.reason === 'panel_deleted') {
         return `⚠️ Panel message was deleted — use **${repostHint}** below`;
@@ -127,10 +130,19 @@ export async function getVerificationPanelStatus(client, guild, config) {
 }
 
 export async function getReactionRolePanelStatus(client, guild, panelData) {
-    return getBotPanelStatus(client, guild, {
-        channelId: panelData?.channelId,
-        messageId: panelData?.messageId,
-        selectCustomId: 'reaction_roles',
-    });
+    // Panels in the same channel share a custom ID but have different role lists.
+    // Only the exact saved message may identify a panel.
+    if (!panelData?.channelId) return { exists: false, reason: 'no_channel' };
+    const channel = await guild.channels.fetch(panelData.channelId).catch(() => null);
+    if (!channel) return { exists: false, reason: 'channel_missing' };
+    try {
+        const message = await channel.messages.fetch(panelData.messageId);
+        if (messageHasSelectMenuCustomId(message, 'reaction_roles')) {
+            return { exists: true, message, channel };
+        }
+        return { exists: false, reason: 'panel_deleted', channel };
+    } catch (error) {
+        return { exists: false, reason: error.code === 10008 ? 'panel_deleted' : 'unavailable', channel };
+    }
 }
 

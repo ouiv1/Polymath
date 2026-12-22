@@ -1,6 +1,7 @@
 // Player event handlers for Riffy. Adapted from Musicify playerHandler (Apache-2.0).
 
 import { logger } from '../../utils/logger.js';
+import { targetEmbed } from '../embedColors.js';
 import { getGuildMusicData, clearUpdateInterval } from './playerStore.js';
 import {
     buildNowPlayingEmbed,
@@ -18,7 +19,7 @@ async function editOrSendPlayerMessage(client, guildData, channelId, embed, comp
         return;
     }
 
-    const payload = { embeds: [embed], components };
+    const payload = { embeds: [targetEmbed(embed, 'music')], components };
 
     if (guildData.playerMessageId) {
         try {

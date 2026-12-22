@@ -3,6 +3,7 @@ import { logEvent, EVENT_TYPES } from '../services/loggingService.js';
 import { logger } from '../utils/logger.js';
 import { getReactionRoleMessage, deleteReactionRoleMessage } from '../services/reactionRoleService.js';
 import { formatLogLine } from '../utils/logging/logEmbeds.js';
+import { auditExcerpt } from '../utils/logPrivacy.js';
 
 const MAX_LOGGED_MESSAGE_CONTENT_LENGTH = 1024;
 
@@ -52,14 +53,10 @@ export default {
         formatLogLine('Message created', `<t:${Math.floor(message.createdTimestamp / 1000)}:R>`),
       ];
 
-      let messageBody = null;
-      if (message.content) {
-        messageBody = message.content.length > MAX_LOGGED_MESSAGE_CONTENT_LENGTH
-          ? `${message.content.substring(0, MAX_LOGGED_MESSAGE_CONTENT_LENGTH - 3)}...`
-          : message.content;
-      }
-
-      if (message.attachments.size > 0) {
+      const includeContent = process.env.LOG_MESSAGE_CONTENT === 'true';
+      const messageBody = includeContent && message.content
+        ? auditExcerpt(message.content, MAX_LOGGED_MESSAGE_CONTENT_LENGTH) : null;
+      if (includeContent && message.attachments?.size > 0) {
         metaLines.push(formatLogLine('Attachments', String(message.attachments.size)));
       }
 
@@ -71,7 +68,7 @@ export default {
           title: 'Message deleted',
           lines: metaLines,
           quoted: true,
-          section: messageBody ? { title: 'Message', body: messageBody || '*(empty message)*' } : null,
+          section: messageBody ? { title: 'Message', body: messageBody } : null,
           userId: message.author?.id,
           channelId: message.channel.id,
         }

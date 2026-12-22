@@ -1,4 +1,5 @@
 import { successEmbed } from '../../utils/embeds.js';
+import { targetEmbed } from '../embedColors.js';
 import { getGuildMusicData } from './playerStore.js';
 import { applyPause, applyResume, getPlayer } from './musicActions.js';
 
@@ -32,7 +33,8 @@ export async function handleMusicVoiceState(client, oldState, newState) {
         if (guildData.playerChannelId) {
             const channel = client.channels.cache.get(guildData.playerChannelId);
             if (channel) {
-                channel.send({ embeds: [successEmbed('Paused', 'Voice channel is empty. Music paused until someone joins.')] }).catch(() => null);
+                const embed = successEmbed('Paused', 'Voice channel is empty. Music paused until someone joins.');
+                channel.send({ embeds: [targetEmbed(embed, 'music')] }).catch(() => null);
             }
         }
         return;
@@ -44,7 +46,8 @@ export async function handleMusicVoiceState(client, oldState, newState) {
         if (guildData.playerChannelId) {
             const channel = client.channels.cache.get(guildData.playerChannelId);
             if (channel) {
-                channel.send({ embeds: [successEmbed('Resumed', 'Someone joined the voice channel. Playback resumed.')] }).catch(() => null);
+                const embed = successEmbed('Resumed', 'Someone joined the voice channel. Playback resumed.');
+                channel.send({ embeds: [targetEmbed(embed, 'music')] }).catch(() => null);
             }
         }
     }

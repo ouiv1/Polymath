@@ -1,6 +1,7 @@
 // xpSystem.js
 
 import { logger } from '../../utils/logger.js';
+import { managedRoleRestriction } from '../reactionRoleService.js';
 import { getLevelingConfig, getXpForLevel, getUserLevelData, saveUserLevelData } from './leveling.js';
 import { logEvent, EVENT_TYPES } from '../loggingService.js';
 import { formatLogLine } from '../../utils/logging/logEmbeds.js';
@@ -102,6 +103,7 @@ async function awardRoleReward(guild, member, roleId, level) {
       return;
     }
 
+    if (await managedRoleRestriction(guild.client, guild, role, { selfService: true })) return;
     await member.roles.add(role, `Level ${level} reward`);
     logger.info(`✅ Awarded role ${role.name} to ${member.user.tag} for reaching level ${level}`);
   } catch (error) {

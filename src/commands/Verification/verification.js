@@ -1,3 +1,4 @@
+import { managedRoleRestriction } from '../../services/reactionRoleService.js';
 import { botConfig, getColor } from '../../config/bot.js';
 import { SlashCommandBuilder, PermissionFlagsBits, ChannelType, ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags } from 'discord.js';
 import { createEmbed, infoEmbed, successEmbed } from '../../utils/embeds.js';
@@ -131,33 +132,8 @@ async function handleSetup(interaction, guild, client) {
         );
     }
 
-    if (!botMember.permissions.has(PermissionFlagsBits.ManageRoles)) {
-        throw createError(
-            "Missing ManageRoles permission",
-            ErrorTypes.PERMISSION,
-            "I need the 'Manage Roles' permission to give verified roles.",
-            { missingPermission: "ManageRoles" }
-        );
-    }
-
-    if (verifiedRole.id === guild.id || verifiedRole.managed) {
-        throw createError(
-            'Invalid verified role selected',
-            ErrorTypes.VALIDATION,
-            'Please choose a normal assignable role (not @everyone or an integration-managed role).',
-            { roleId: verifiedRole.id, managed: verifiedRole.managed }
-        );
-    }
-
-    const botRole = botMember.roles.highest;
-    if (verifiedRole.position >= botRole.position) {
-        throw createError(
-            "Role hierarchy error",
-            ErrorTypes.PERMISSION,
-            "The verified role must be below my highest role in the server role hierarchy.",
-            { rolePosition: verifiedRole.position, botRolePosition: botRole.position }
-        );
-    }
+    const denied = await managedRoleRestriction(client, guild, verifiedRole, { actor: interaction.member, selfService: true });
+    if (denied) throw createError('Invalid verification role', ErrorTypes.PERMISSION, denied);
 
     const guildConfig = await getGuildConfig(client, guild.id);
     const welcomeConfig = await getWelcomeConfig(client, guild.id);

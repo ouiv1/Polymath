@@ -2,6 +2,7 @@
 
 import { ChannelType } from 'discord.js';
 import { getGuildConfig } from '../../services/config/guildConfig.js';
+import { targetEmbed } from '../../services/embedColors.js';
 import { logger } from '../logger.js';
 import {
   buildStandardLogEmbed,
@@ -38,7 +39,7 @@ export async function logTicketEvent({ client, guildId, event }) {
 
     const embed = await createTicketLogEmbed(guild, event);
 
-    const messageOptions = { embeds: [embed] };
+    const messageOptions = { embeds: [targetEmbed(embed, 'ticket')] };
 
     if (event.attachments && event.attachments.length > 0) {
       messageOptions.files = event.attachments;
@@ -119,7 +120,7 @@ async function createTicketLogEmbed(guild, event) {
   let inlineFields = [];
   let fields = [];
   let author = null;
-  let footer = { text: 'TitanBot Ticketing' };
+  let footer = { text: 'Polymath  •  Tickets' };
 
   switch (event.type) {
     case 'open':

@@ -5,6 +5,7 @@ import {
     ButtonStyle,
 } from "discord.js";
 import { InteractionHelper } from '../../utils/interactionHelper.js';
+import { logger } from '../../utils/logger.js';
 import { createEmbed } from "../../utils/embeds.js";
 import {
     createSelectMenu,
@@ -44,7 +45,7 @@ const CATEGORY_ICONS = {
 
 function formatCategoryName(rawCategory) {
     return rawCategory
-        .replace(/_/g, '')
+        .replace(/_/g, ' ')
         .replace(/([a-z])([A-Z])/g, '$1 $2')
         .replace(/\b\w/g, (char) => char.toUpperCase());
 }
@@ -75,42 +76,44 @@ export async function createInitialHelpMenu(client) {
         }),
     ];
 
-    const botName = client?.user?.username || "Bot";
     const embed = createEmbed({
-        title: `📖 ${botName} Help`,
-        description: 'Set up your server, pick what to enable, then browse commands below.',
+        title: '🦇  Polymath  •  The Crimson Court',
+        description: 'Choose a category below or start with one of these commands.',
         color: 'primary',
         thumbnail: client.user?.displayAvatarURL?.({ size: 1024 }),
         fields: [
             {
-                name: '🚀 Getting Started',
+                name: 'Midnight sessions',
                 value: [
-                    '**1. Launch setup** — Run `/configwizard` to configure prefix, mod role, and logs.',
-                    '**2. Enable systems** — Use `/commands dashboard` to turn categories on or off.',                    '**3. Browse commands** — Use the menu below to view categories and commands.',
+                    'Join voice and use `/play` with a title or link.',
+                    'See what’s next with `/queue` or pause with `/music pause`.',
                 ].join('\n'),
                 inline: false,
             },
             {
-                name: 'ℹ️ How It Works',
+                name: 'Roles and announcements',
                 value: [
-                    '• Dashboard commands manage each feature visually',
-                    '• Settings are saved per server',
-                    '• Slash commands and prefixes both work once enabled',
+                    '`/reactroles setup` creates a panel. Edit it with `/reactroles dashboard`.',
+                    '`/polymath role give` and `/polymath role take` change a member’s roles.',
+                    '`/polymath alerts set` follows a creator.',
+                    '`/polymath colors set` changes embed colors for the server, a category or a command.',
                 ].join('\n'),
                 inline: false,
             },
             {
-                name: '\u200B',
-                value: `-# ${botName} is [open source](https://youtu.be/1jCZX8s3bJE?si=NPOYx-vxVE1I5vJK)`,
+                name: 'Night watch',
+                value: [
+                    'Start with `/configwizard` and `/logging dashboard`.',
+                    '`/polymath guard setup` controls spam and raid protection.',
+                    'Server owners can pause Polymath with `/polymath security lock`.',
+                    '`/commands dashboard` manages command access.',
+                ].join('\n'),
                 inline: false,
             },
         ],
     });
 
-    embed.setFooter({ 
-        text: "Made with ❤️" 
-    });
-    embed.setTimestamp();
+    embed.setFooter({ text: 'Polymath  •  Menu closes in 5 minutes' });
 
     const bugReportButton = new ButtonBuilder()
         .setCustomId(BUG_REPORT_BUTTON_ID)
@@ -118,8 +121,8 @@ export async function createInitialHelpMenu(client) {
         .setStyle(ButtonStyle.Danger);
 
     const supportButton = new ButtonBuilder()
-        .setLabel("Support Server")
-        .setURL("https://discord.gg/QnWNz2dKCE")
+        .setLabel(process.env.SUPPORT_SERVER_URL ? "Support Server" : "Polymath on GitHub")
+        .setURL(process.env.SUPPORT_SERVER_URL || "https://github.com/ouiv1/Polymath")
         .setStyle(ButtonStyle.Link);
 
     const selectRow = createSelectMenu(
@@ -147,7 +150,6 @@ export default {
 
     async execute(interaction, guildConfig, client) {
         
-        const { MessageFlags } = await import('discord.js');
         await InteractionHelper.safeDefer(interaction);
         
         const { embeds, components } = await createInitialHelpMenu(client);

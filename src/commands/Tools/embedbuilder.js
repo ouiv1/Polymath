@@ -22,22 +22,23 @@ import { successEmbed } from '../../utils/embeds.js';
 import { logger } from '../../utils/logger.js';
 import { TitanBotError, replyUserError, ErrorTypes } from '../../utils/errorHandler.js';
 import { getColor } from '../../config/bot.js';
+import { formatHexColor, parseHexColor, preserveEmbedColor, resolveEmbedColor } from '../../services/embedColors.js';
 
 const MAX_FIELDS = 25;
 const IDLE_TIMEOUT = 900_000; 
 
 const COLOR_PRESETS = [
-    { label: 'Primary (Blue)',        value: '#336699', emoji: '' },
-    { label: 'Success (Green)',       value: '#57F287', emoji: '' },
-    { label: 'Error (Red)',           value: '#ED4245', emoji: '' },
-    { label: 'Warning (Yellow)',      value: '#FEE75C', emoji: '' },
-    { label: 'Info (Bright Blue)',    value: '#3498DB', emoji: '' },
-    { label: 'Blurple (Discord)',     value: '#5865F2', emoji: '' },
-    { label: 'Fuchsia',              value: '#EB459E', emoji: '' },
-    { label: 'Gold',                  value: '#F1C40F', emoji: '' },
-    { label: 'White',                 value: '#FFFFFF', emoji: '' },
-    { label: 'Dark',                  value: '#202225', emoji: '' },
-    { label: 'Custom Hex...',         value: '__custom__', emoji: '' },
+    { label: 'Primary (Blue)',        value: '#336699' },
+    { label: 'Success (Green)',       value: '#57F287' },
+    { label: 'Error (Red)',           value: '#ED4245' },
+    { label: 'Warning (Yellow)',      value: '#FEE75C' },
+    { label: 'Info (Bright Blue)',    value: '#3498DB' },
+    { label: 'Blurple (Discord)',     value: '#5865F2' },
+    { label: 'Fuchsia',              value: '#EB459E' },
+    { label: 'Gold',                  value: '#F1C40F' },
+    { label: 'White',                 value: '#FFFFFF' },
+    { label: 'Dark',                  value: '#202225' },
+    { label: 'Custom Hex...',         value: '__custom__' },
 ];
 
 function isValidUrl(str) {
@@ -49,20 +50,9 @@ function isValidUrl(str) {
     }
 }
 
-function isValidHex(str) {
-    return /^#[0-9A-Fa-f]{6}$/.test(str);
-}
-
-function resolveEmbedColor(value) {
-    try {
-        const resolved = getColor(value || 'primary');
-        if (typeof resolved === 'number' && Number.isFinite(resolved) && resolved >= 0 && resolved <= 0xffffff) {
-            return resolved;
-        }
-    } catch {
-        // ignore invalid value and fall through to primary
-    }
-    return getColor('primary');
+function defaultColor(interaction) {
+    const color = resolveEmbedColor(interaction.client, interaction.guildId, 'embedbuilder') ?? getColor('primary');
+    return formatHexColor(color);
 }
 
 function buildPreviewEmbed(state) {
@@ -71,7 +61,7 @@ function buildPreviewEmbed(state) {
     if (state.title)       embed.setTitle(state.title.substring(0, 256));
     if (state.description) embed.setDescription(state.description.substring(0, 4096));
 
-    embed.setColor(resolveEmbedColor(state.color));
+    embed.setColor(state.color);
 
     if (state.author?.name) {
         const obj = { name: state.author.name.substring(0, 256) };
@@ -101,7 +91,8 @@ function buildPreviewEmbed(state) {
         embed.setDescription('*(Empty — use the menu below to add content)*');
     }
 
-    return embed;
+    // Keep the chosen color identical in previews, exported JSON and the posted message.
+    return preserveEmbedColor(embed);
 }
 
 function buildDashboardEmbed(state) {
@@ -263,7 +254,6 @@ async function handleSetColor(selectInteraction, rootInteraction, state) {
                 new StringSelectMenuOptionBuilder()
                     .setLabel(c.label)
                     .setValue(c.value)
-                    .setEmoji(c.emoji)
                     .setDescription(c.value !== '__custom__' ? c.value : 'Enter your own #RRGGBB value'),
             ),
         );
@@ -305,7 +295,7 @@ async function handleSetColor(selectInteraction, rootInteraction, state) {
                             .setStyle(TextInputStyle.Short)
                             .setPlaceholder('#5865F2')
                             .setMaxLength(7)
-                            .setMinLength(7)
+                            .setMinLength(6)
                             .setRequired(true),
                     ),
                 );
@@ -324,7 +314,8 @@ async function handleSetColor(selectInteraction, rootInteraction, state) {
             if (!hexSubmit) return;
 
             const hex = hexSubmit.fields.getTextInputValue('hex_value').trim();
-            if (!isValidHex(hex)) {
+            const color = parseHexColor(hex);
+            if (color === null) {
                 await replyUserError(hexSubmit, {
                     type: ErrorTypes.USER_INPUT,
                     message: `\`${hex}\` is not a valid hex color. Use the format \`#RRGGBB\` (e.g. \`#5865F2\`).`,
@@ -332,7 +323,7 @@ async function handleSetColor(selectInteraction, rootInteraction, state) {
                 return;
             }
 
-            state.color = hex;
+            state.color = formatHexColor(color);
             await hexSubmit.deferUpdate().catch(() => {});
         } else {
             state.color = picked;
@@ -431,7 +422,7 @@ async function handleSetFooter(selectInteraction, rootInteraction, state) {
                     .setValue(state.footer?.text || '')
                     .setMaxLength(2048)
                     .setRequired(false)
-                    .setPlaceholder('Built with TitanBot'),
+                    .setPlaceholder('Built with Polymath'),
             ),
             new ActionRowBuilder().addComponents(
                 new TextInputBuilder()
@@ -1057,7 +1048,7 @@ export default {
             const state = {
                 title:       null,
                 description: null,
-                color:       getColor('primary'),
+                color:       defaultColor(interaction),
                 author:      null,
                 footer:      null,
                 thumbnail:   null,
@@ -1113,7 +1104,7 @@ export default {
                         case 'eb_main_reset_all':
                             state.title       = null;
                             state.description = null;
-                            state.color       = getColor('primary');
+                            state.color       = defaultColor(interaction);
                             state.author      = null;
                             state.footer      = null;
                             state.thumbnail   = null;

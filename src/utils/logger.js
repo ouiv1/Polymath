@@ -6,6 +6,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { AsyncLocalStorage } from 'async_hooks';
 import crypto from 'crypto';
+import { sanitizeLogInfo } from './logPrivacy.js';
 
 const traceStorage = new AsyncLocalStorage();
 
@@ -51,7 +52,7 @@ export function getTraceId() {
 }
 
 const { createLogger, format, transports } = winston;
-const { combine, timestamp, printf, colorize, errors, json } = format;
+const { combine, timestamp, printf, colorize } = format;
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -72,7 +73,7 @@ const resolvedLogLevel = validLogLevels.has(requestedLogLevel)
   : defaultLogLevel;
 
 const pendingInvalidLevelWarning = requestedLogLevel && !validLogLevels.has(requestedLogLevel)
-  ? `[logger] Invalid LOG_LEVEL "${process.env.LOG_LEVEL}". Falling back to "${defaultLogLevel}".`
+  ? `[logger] Invalid LOG_LEVEL. Falling back to "${defaultLogLevel}".`
   : null;
 
 const shouldPromoteUserFacingLogs = process.env.NODE_ENV === 'production' && resolvedLogLevel === 'warn';
@@ -86,10 +87,10 @@ const LOG_SCHEMA_DEFAULTS = Object.freeze({
   traceId: null,
 });
 
-const logFormat = printf(({ level, message, timestamp, stack, displayLevel }) => {
+const logFormat = printf(({ level, message, timestamp, errorCode, displayLevel }) => {
   const visibleLevel = displayLevel || level;
-  const logMessage = `[${timestamp}] [${visibleLevel}]: ${stack || message}`;
-  return logMessage;
+  const code = errorCode ? ` [${errorCode}]` : '';
+  return `[${timestamp}] [${visibleLevel}]${code}: ${message}`;
 });
 
 const attachTraceContext = format((info) => {
@@ -154,76 +155,49 @@ const enforceLogSchema = format((info) => {
   return info;
 });
 
+function rotatingFile(name, options = {}) {
+  return new transports.DailyRotateFile({
+    filename: path.join(__dirname, '../../logs/', name + '-%DATE%.log'),
+    maxSize: '20m',
+    maxFiles: '14d',
+    zippedArchive: true,
+    ...options,
+  });
+}
+
+// Constructing a file transport creates directories and rotation state, even
+// before any log entry. Keep every such constructor behind explicit consent.
+const filesEnabled = process.env.LOG_TO_FILE === 'true';
+const sanitize = format(sanitizeLogInfo);
 const logger = createLogger({
   level: resolvedLogLevel,
   format: combine(
     attachTraceContext(),
     enforceLogSchema(),
+    sanitize(),
     timestamp({ format: 'YYYY-MM-DD HH:mm:ss' }),
-    errors({ stack: true }),
     format.json()
   ),
-  defaultMeta: { service: 'titan-bot' },
   transports: [
-    new transports.DailyRotateFile({
-      filename: path.join(__dirname, '../../logs/error-%DATE%.log'),
-      level: 'error',
-      maxSize: '20m',
-      maxFiles: '14d',
-      zippedArchive: true,
+    new transports.Console({
+      format: combine(colorize(), timestamp({ format: 'HH:mm:ss' }), logFormat),
+      level: resolvedLogLevel,
     }),
-    new transports.DailyRotateFile({
-      filename: path.join(__dirname, '../../logs/combined-%DATE%.log'),
-      maxSize: '20m',
-      maxFiles: '7d',
-      zippedArchive: true,
-    }),
+    ...(filesEnabled ? [
+      rotatingFile('error', { level: 'error' }),
+      rotatingFile('combined', { maxFiles: '7d' }),
+    ] : []),
   ],
-  exceptionHandlers: [
-    new transports.DailyRotateFile({
-      filename: path.join(__dirname, '../../logs/exceptions-%DATE%.log'),
-      maxSize: '20m',
-      maxFiles: '14d',
-      zippedArchive: true,
-    }),
-  ],
-  rejectionHandlers: [
-    new transports.DailyRotateFile({
-      filename: path.join(__dirname, '../../logs/rejections-%DATE%.log'),
-      maxSize: '20m',
-      maxFiles: '14d',
-      zippedArchive: true,
-    }),
-  ],
+  // The application's existing process handlers own graceful shutdown.
+  exitOnError: false,
+  ...(filesEnabled ? {
+    exceptionHandlers: [rotatingFile('exceptions')],
+    rejectionHandlers: [rotatingFile('rejections')],
+  } : {}),
 });
 
-if (process.env.NODE_ENV !== 'production') {
-  logger.add(new transports.Console({
-    format: combine(
-      colorize(),
-      timestamp({ format: 'HH:mm:ss' }),
-      errors({ stack: true }),
-      logFormat
-    ),
-    level: resolvedLogLevel,
-  }));
-} else {
-  logger.add(new transports.Console({
-    format: combine(
-      colorize(),
-      timestamp({ format: 'HH:mm:ss' }),
-      errors({ stack: true }),
-      logFormat
-    ),
-    level: resolvedLogLevel,
-  }));
-}
-
-logger.stream = {
-  write: (message) => {
-    logger.info(message.trim());
-  },
-};
+// HTTP log streams can contain query strings, request bodies and headers.
+logger.stream = { write: () => logger.http('HTTP request') };
 
 if (pendingInvalidLevelWarning) {
   logger.warn(pendingInvalidLevelWarning);

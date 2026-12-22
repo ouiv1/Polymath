@@ -1,5 +1,6 @@
 import { Events, EmbedBuilder, PermissionFlagsBits } from 'discord.js';
 import { getColor, botConfig } from '../config/bot.js';
+import { targetEmbed } from '../services/embedColors.js';
 import { getGuildConfig } from '../services/config/guildConfig.js';
 import { getWelcomeConfig } from '../utils/database.js';
 import { formatWelcomeMessage } from '../utils/welcome.js';
@@ -7,6 +8,8 @@ import { logEvent, EVENT_TYPES } from '../services/loggingService.js';
 import { getServerCounters, updateCounter } from '../services/serverstatsService.js';
 import { setBirthday as dbSetBirthday } from '../utils/database.js';
 import { logger } from '../utils/logger.js';
+import { guardJoin } from '../services/moderation/guardService.js';
+import { managedRoleRestriction } from '../services/reactionRoleService.js';
 
 export default {
   name: Events.GuildMemberAdd,
@@ -15,6 +18,8 @@ export default {
   async execute(member) {
     try {
         const { guild, user } = member;
+        await guardJoin(member).catch(error => logger.warn('Join guard failed', error));
+        if (member.client.isSecurityLocked?.(guild.id)) return;
         
         const config = await getGuildConfig(member.client, guild.id);
         
@@ -72,7 +77,7 @@ export default {
                     
                     await channel.send({ 
                         content: messageContent,
-                        embeds: [embed] 
+                        embeds: [targetEmbed(embed, 'welcome')]
                     });
                 }
             }
@@ -110,7 +115,7 @@ export default {
                 guildId: guild.id,
                 eventType: EVENT_TYPES.MEMBER_JOIN,
                 data: {
-                    title: 'User joined',
+                    title: user.bot ? 'Bot joined' : 'Member joined',
                     lines: [
                         `**User:** ${user.toString()} (${user.displayName !== user.username ? `@${user.displayName}` : user.tag})`,
                         `**ID:** \`${user.id}\``,
@@ -191,6 +196,8 @@ async function handleVerification(member, guild, verificationConfig, client) {
 
 async function assignRoleSafely(member, role) {
     try {
+        const denied = await managedRoleRestriction(member.client, member.guild, role, { selfService: true });
+        if (denied) return logger.warn('Welcome role skipped', { guildId: member.guild.id, roleId: role.id, denied });
         await member.roles.add(role);
     } catch (error) {
         logger.warn(`Failed to assign role ${role.id} to member ${member.id}:`, error);

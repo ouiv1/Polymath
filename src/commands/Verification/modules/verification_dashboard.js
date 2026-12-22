@@ -1,3 +1,5 @@
+import { mayEditVerification } from './verificationAccess.js';
+import { managedRoleRestriction } from '../../../services/reactionRoleService.js';
 import { botConfig, getColor } from '../../../config/bot.js';
 import {
     ActionRowBuilder,
@@ -290,6 +292,7 @@ export default {
                 buttonMatcher: (customId) =>
                     customId === `verif_cfg_toggle_${guildId}` || customId === `verif_cfg_repost_${guildId}`,
                 onSelect: async (selectInteraction) => {
+                    if (!await mayEditVerification(selectInteraction)) return;
                     const selectedOption = selectInteraction.values[0];
                     switch (selectedOption) {
                         case 'channel':
@@ -307,6 +310,7 @@ export default {
                     }
                 },
                 onButton: async (btnInteraction) => {
+                    if (!await mayEditVerification(btnInteraction)) return;
                     if (btnInteraction.customId === `verif_cfg_repost_${guildId}`) {
                         await btnInteraction.deferUpdate();
                         const newMsg = await repostVerificationPanel(interaction.guild, cfg);
@@ -426,6 +430,7 @@ async function handleChannel(selectInteraction, rootInteraction, cfg, guildId, c
     });
 
     chanCollector.on('collect', async chanInteraction => {
+        if (!await mayEditVerification(chanInteraction)) return;
         await chanInteraction.deferUpdate();
         const newChannel = chanInteraction.channels.first();
 
@@ -524,26 +529,13 @@ async function handleRole(selectInteraction, rootInteraction, cfg, guildId, clie
     });
 
     roleCollector.on('collect', async roleInteraction => {
+        if (!await mayEditVerification(roleInteraction)) return;
         await roleInteraction.deferUpdate();
         const role = roleInteraction.roles.first();
-        const guild = rootInteraction.guild;
-        const botMember = guild.members.me;
-
-        if (role.id === guild.id || role.managed) {
-            await replyUserError(roleInteraction, {
-                type: ErrorTypes.VALIDATION,
-                message: 'Please choose a normal assignable role (not @everyone or a bot-managed role).',
-            });
-            return;
-        }
-
-        if (role.position >= botMember.roles.highest.position) {
-            await replyUserError(roleInteraction, {
-                type: ErrorTypes.PERMISSION,
-                message: 'The verified role must be below my highest role in the server role hierarchy.',
-            });
-            return;
-        }
+        const denied = await managedRoleRestriction(client, rootInteraction.guild, role, {
+            actor: roleInteraction.member, selfService: true,
+        });
+        if (denied) return replyUserError(roleInteraction, { type: ErrorTypes.PERMISSION, message: denied });
 
         cfg.roleId = role.id;
         const latestConfig = await getGuildConfig(client, guildId);
@@ -596,7 +588,7 @@ async function handleMessage(selectInteraction, rootInteraction, cfg, guildId, c
             })
             .catch(() => null);
 
-        if (!submitted) return;
+        if (!submitted || !await mayEditVerification(submitted)) return;
 
         cfg.message = submitted.fields.getTextInputValue('message_input').trim();
 
@@ -646,7 +638,7 @@ async function handleButtonText(selectInteraction, rootInteraction, cfg, guildId
             })
             .catch(() => null);
 
-        if (!submitted) return;
+        if (!submitted || !await mayEditVerification(submitted)) return;
 
         cfg.buttonText = submitted.fields.getTextInputValue('button_text_input').trim();
 

@@ -1,5 +1,6 @@
 import { Events, EmbedBuilder, PermissionFlagsBits } from 'discord.js';
 import { getColor, botConfig } from '../config/bot.js';
+import { targetEmbed } from '../services/embedColors.js';
 import { getWelcomeConfig, getUserApplications, deleteApplication } from '../utils/database.js';
 import { formatWelcomeMessage } from '../utils/welcome.js';
 import { logEvent, EVENT_TYPES } from '../services/loggingService.js';
@@ -72,7 +73,7 @@ export default {
                     await channel.send({
                         content: welcomeConfig?.goodbyePing ? `<@${user.id}>` : undefined,
                         allowedMentions: welcomeConfig?.goodbyePing ? { users: [user.id] } : { parse: [] },
-                        embeds: [embed]
+                        embeds: [targetEmbed(embed, 'goodbye')]
                     });
                 }
             }

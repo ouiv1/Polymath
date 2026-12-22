@@ -4,6 +4,7 @@ import { logEvent as logAuditEvent, EVENT_TYPES } from '../services/loggingServi
 import { formatLogLine } from './logging/logEmbeds.js';
 import { logger } from './logger.js';
 import { getFromDb, setInDb } from './database.js';
+import { Mutex } from './mutex.js';
 
 const ACTION_TO_EVENT_TYPE = {
   'Member Banned': EVENT_TYPES.MODERATION_BAN,
@@ -168,7 +169,7 @@ export async function getModerationCases(guildId, filters = {}) {
   }
 }
 
-export async function logModerationAction({ client, guild, event }) {
+async function recordModerationCase(client, guild, event) {
   const caseId = await generateCaseId(client, guild.id);
   
   await storeModerationCase({
@@ -186,6 +187,14 @@ export async function logModerationAction({ client, guild, event }) {
     }
   });
   
+  return caseId;
+}
+
+export async function logModerationAction({ client, guild, event }) {
+  // Several joins may trigger timeouts before the first case write finishes.
+  const caseId = await Mutex.runExclusive(`cases:${guild.id}`, () =>
+    recordModerationCase(client, guild, event)
+  );
   await logEvent({
     client,
     guild,

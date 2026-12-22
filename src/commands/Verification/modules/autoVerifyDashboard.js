@@ -1,3 +1,5 @@
+import { mayEditVerification } from './verificationAccess.js';
+import { managedRoleRestriction } from '../../../services/reactionRoleService.js';
 import { botConfig, getColor } from '../../../config/bot.js';
 import {
     ActionRowBuilder,
@@ -17,7 +19,7 @@ import { InteractionHelper } from '../../../utils/interactionHelper.js';
 import { successEmbed } from '../../../utils/embeds.js';
 import { logger } from '../../../utils/logger.js';
 import { TitanBotError, ErrorTypes, replyUserError } from '../../../utils/errorHandler.js';
-import { getGuildConfig, setGuildConfig } from '../../../services/config/guildConfig.js';
+import { getGuildConfig, patchGuildConfig } from '../../../services/config/guildConfig.js';
 import { getWelcomeConfig } from '../../../utils/database.js';
 import { validateAutoVerifyCriteria } from '../../../services/verificationService.js';
 import { botHasPermission } from '../../../utils/permissionGuard.js';
@@ -209,6 +211,7 @@ export default {
             });
 
             collector.on('collect', async selectInteraction => {
+                if (!await mayEditVerification(selectInteraction)) return;
                 const selectedOption = selectInteraction.values[0];
                 try {
                     switch (selectedOption) {
@@ -251,13 +254,14 @@ export default {
             });
 
             btnCollector.on('collect', async btnInteraction => {
+                if (!await mayEditVerification(btnInteraction)) return;
                 try {
                     if (btnInteraction.customId === `autoverify_cfg_criteria_${guildId}`) {
                         await handleCriteria(btnInteraction, interaction, guildConfig, guildId, client);
                     } else if (btnInteraction.customId === `autoverify_cfg_toggle_${guildId}`) {
                         await btnInteraction.deferUpdate().catch(() => null);
                         guildConfig.verification.autoVerify.enabled = !guildConfig.verification.autoVerify.enabled;
-                        await setGuildConfig(client, guildId, guildConfig);
+                        await patchGuildConfig(client, guildId, { verification: { autoVerify: guildConfig.verification.autoVerify } });
                         
                         await btnInteraction.followUp({
                             embeds: [
@@ -346,6 +350,7 @@ async function handleCriteria(selectInteraction, rootInteraction, guildConfig, g
     });
 
     criteriaCollector.on('collect', async criteriaInteraction => {
+        if (!await mayEditVerification(criteriaInteraction)) return;
         await criteriaInteraction.deferUpdate();
         const newCriteria = criteriaInteraction.values[0];
 
@@ -357,7 +362,7 @@ async function handleCriteria(selectInteraction, rootInteraction, guildConfig, g
             guildConfig.verification.autoVerify.accountAgeDays = defaultAccountAgeDays;
         }
 
-        await setGuildConfig(client, guildId, guildConfig);
+        await patchGuildConfig(client, guildId, { verification: { autoVerify: guildConfig.verification.autoVerify } });
 
         let criteriaDisplay = '';
         switch (newCriteria) {
@@ -415,28 +420,16 @@ async function handleRole(selectInteraction, rootInteraction, guildConfig, guild
     });
 
     roleCollector.on('collect', async roleInteraction => {
+        if (!await mayEditVerification(roleInteraction)) return;
         await roleInteraction.deferUpdate();
         const role = roleInteraction.roles.first();
-
-        if (role.id === rootInteraction.guild.id || role.managed) {
-            await replyUserError(roleInteraction, {
-                type: ErrorTypes.VALIDATION,
-                message: 'Please choose a normal assignable role (not @everyone or a bot-managed role).',
-            });
-            return;
-        }
-
-        const botMember = rootInteraction.guild.members.me;
-        if (role.position >= botMember.roles.highest.position) {
-            await replyUserError(roleInteraction, {
-                type: ErrorTypes.PERMISSION,
-                message: 'The selected role must be below my highest role in the server role hierarchy.',
-            });
-            return;
-        }
+        const denied = await managedRoleRestriction(client, rootInteraction.guild, role, {
+            actor: roleInteraction.member, selfService: true,
+        });
+        if (denied) return replyUserError(roleInteraction, { type: ErrorTypes.PERMISSION, message: denied });
 
         guildConfig.verification.autoVerify.roleId = role.id;
-        await setGuildConfig(client, guildId, guildConfig);
+        await patchGuildConfig(client, guildId, { verification: { autoVerify: guildConfig.verification.autoVerify } });
 
         await roleInteraction.followUp({
             embeds: [successEmbed('Role Updated', `Auto-verification role set to ${role}.`)],
@@ -482,7 +475,7 @@ async function handleAccountAge(selectInteraction, rootInteraction, guildConfig,
         })
         .catch(() => null);
 
-    if (!submitted) return;
+    if (!submitted || !await mayEditVerification(submitted)) return;
 
     const inputValue = submitted.fields.getTextInputValue('age_input').trim();
     const days = parseInt(inputValue, 10);
@@ -493,7 +486,7 @@ async function handleAccountAge(selectInteraction, rootInteraction, guildConfig,
     }
 
     guildConfig.verification.autoVerify.accountAgeDays = days;
-    await setGuildConfig(client, guildId, guildConfig);
+    await patchGuildConfig(client, guildId, { verification: { autoVerify: guildConfig.verification.autoVerify } });
 
     await submitted.reply({
         embeds: [successEmbed('Account Age Updated', `Minimum account age requirement set to **${days} days**.`)],

@@ -40,26 +40,21 @@ export const helpBackButton = {
 export const helpBugReportButton = {
     name: BUG_REPORT_BUTTON_ID,
     async execute(interaction, client) {
-        const githubButton = new ButtonBuilder()
-            .setLabel('🐛 Report Bug on GitHub')
+        const supportButton = new ButtonBuilder()
+            .setLabel(process.env.SUPPORT_SERVER_URL ? 'Support Server' : 'Polymath on GitHub')
             .setStyle(ButtonStyle.Link)
-            .setURL('https://github.com/codebymitch/TitanBot/issues');
+            .setURL(process.env.SUPPORT_SERVER_URL || 'https://github.com/ouiv1/Polymath');
 
-        const bugRow = new ActionRowBuilder().addComponents(githubButton);
+        const bugRow = new ActionRowBuilder().addComponents(supportButton);
 
         const bugReportEmbed = createEmbed({
             title: '🐛 Bug Report',
-            description: 'Found a bug? Please report it on our GitHub Issues page!\n\n' +
-                '**When reporting a bug, please include:**\n' +
-                '• 📝 Detailed description of the issue\n' +
-                '• 📋 Steps to reproduce the problem\n' +
-                '• 📸 Screenshots if applicable\n' +
-                '• 💻 Your bot version and environment\n\n' +
-                'This helps us fix issues faster and more effectively!',
+            description: 'Send your server staff the command you used, what you expected and what happened. ' +
+                'Include the time of the error so they can check the logs.',
             color: 'error'
         });
         bugReportEmbed.setFooter({
-            text: 'TitanBot Bug Reporting System',
+            text: 'Polymath  •  Keep tokens and private details out of reports',
             iconURL: client.user.displayAvatarURL()
         });
         bugReportEmbed.setTimestamp();

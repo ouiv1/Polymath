@@ -14,7 +14,11 @@ import {
 } from './musicEmbeds.js';
 import { refreshPlayerMessage } from './playerHandler.js';
 
-const YOUTUBE_URL_PATTERN = /(?:youtube\.com|youtu\.be)/i;
+const MUSIC_SOURCES = {
+    ytsearch: { name: 'YouTube', hosts: ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com', 'youtu.be'] },
+    spsearch: { name: 'Spotify', hosts: ['open.spotify.com', 'spotify.link', 'spotify.app.link'] },
+    scsearch: { name: 'SoundCloud', hosts: ['soundcloud.com', 'www.soundcloud.com', 'm.soundcloud.com', 'on.soundcloud.com', 'snd.sc'] },
+};
 const PLAYER_CONNECT_TIMEOUT_MS = 12_000;
 
 function getConnectedLavalinkNodes(client) {
@@ -125,6 +129,9 @@ export function assertCanControl(member, player) {
 }
 
 export async function ensurePlayer(client, interaction) {
+    if (client.isSecurityLocked?.(interaction.guild.id)) {
+        throw new TitanBotError('Security lock', ErrorTypes.PERMISSION, 'Polymath is locked by the server owner.');
+    }
     assertRiffyAvailable(client);
     assertLavalinkNodeAvailable(client);
     assertInVoice(interaction.member);
@@ -132,6 +139,8 @@ export async function ensurePlayer(client, interaction) {
     const guildId = interaction.guild.id;
     const guildData = getGuildMusicData(guildId);
     let player = getPlayer(client, guildId);
+    if (player) assertCanControl(interaction.member, player);
+    assertBotVoicePermissions(interaction.member.voice.channel);
 
     if (!player) {
         player = client.riffy.createConnection({
@@ -159,35 +168,8 @@ function isDuplicateTrack(player, track) {
 }
 
 export async function joinVoiceChannel(client, interaction) {
-    assertRiffyAvailable(client);
-    assertInVoice(interaction.member);
-
-    const guildId = interaction.guild.id;
-    const guildData = getGuildMusicData(guildId);
+    await ensurePlayer(client, interaction);
     const channel = interaction.member.voice.channel;
-    assertBotVoicePermissions(channel);
-    let player = getPlayer(client, guildId);
-
-    if (player && player.voiceChannel !== channel.id) {
-        try {
-            player.destroy();
-        } catch {
-            // player may already be gone
-        }
-        player = null;
-    }
-
-    if (!player) {
-        player = client.riffy.createConnection({
-            guildId,
-            voiceChannel: channel.id,
-            textChannel: interaction.channel.id,
-            deaf: true,
-        });
-        guildData.playerChannelId = interaction.channel.id;
-    }
-
-    player.setVolume(guildData.volume);
 
     return successEmbed(
         'Joined Voice Channel',
@@ -195,23 +177,51 @@ export async function joinVoiceChannel(client, interaction) {
     );
 }
 
-export async function playQuery(client, interaction, query) {
-    if (YOUTUBE_URL_PATTERN.test(query)) {
-        throw new TitanBotError(
-            'YouTube URL blocked',
-            ErrorTypes.USER_INPUT,
-            'YouTube links are not supported. Try a song name instead.',
-        );
+export function parseMusicQuery(input, source) {
+    const query = input?.trim();
+    if (!query || query.length > 2000) {
+        throw new TitanBotError('Invalid query', ErrorTypes.USER_INPUT, 'Enter a track name or music link.');
+    }
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(query)) {
+        let url;
+        try { url = new URL(query); } catch { /* Invalid links are rejected below. */ }
+        const service = Object.values(MUSIC_SOURCES).find(item => item.hosts.includes(url?.hostname));
+        if (!service || !['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.port) {
+            throw new TitanBotError('Unsupported link', ErrorTypes.USER_INPUT, 'Use a public YouTube, Spotify or SoundCloud link.');
+        }
+        url.protocol = 'https:';
+        return { query: url.href, service: service.name };
+    }
+    if (source && !Object.hasOwn(MUSIC_SOURCES, source)) {
+        throw new TitanBotError('Invalid search service', ErrorTypes.USER_INPUT, 'Choose a search service from /play.');
+    }
+    return { query, source: source || undefined, service: MUSIC_SOURCES[source]?.name };
+}
+
+export async function playQuery(client, interaction, input, source) {
+    const { service, ...search } = parseMusicQuery(input, source);
+    assertRiffyAvailable(client);
+    assertLavalinkNodeAvailable(client);
+    assertInVoice(interaction.member);
+    const active = getPlayer(client, interaction.guild.id);
+    if (active) assertCanControl(interaction.member, active);
+
+    // Resolve on the playback node when one exists. A failed lookup should
+    // never leave the bot sitting in an empty voice session.
+    let result;
+    try {
+        result = await client.riffy.resolve({ ...search, requester: interaction.user, node: active?.node });
+    } catch {
+        throw new TitanBotError('Music lookup failed', ErrorTypes.NETWORK, 'The music server could not complete this lookup. Try again shortly.');
     }
 
-    const { player, guildData } = await ensurePlayer(client, interaction);
-
-    const result = await client.riffy.resolve({
-        query,
-        requester: interaction.user,
-    });
-
     const { loadType, tracks, playlistInfo } = result;
+    if (!tracks?.length) {
+        const hint = service === 'Spotify' ? ' Spotify requires LavaSrc and a playable audio match.' : '';
+        throw new TitanBotError('No playable tracks', ErrorTypes.USER_INPUT,
+            `No playable tracks found${service ? ' on ' + service : ''}. Check the link and the music server’s enabled sources.${hint}`);
+    }
+    const { player } = await ensurePlayer(client, interaction);
 
     if (loadType === 'playlist' || loadType === 'PLAYLIST_LOADED') {
         let added = 0;
@@ -227,7 +237,7 @@ export async function playQuery(client, interaction, query) {
             added += 1;
         }
 
-        if (!player.playing && !player.paused) {
+        if (added && !player.playing && !player.paused) {
             await startPlayback(player);
         }
 
@@ -245,10 +255,7 @@ export async function playQuery(client, interaction, query) {
         || loadType === 'SEARCH_RESULT'
         || loadType === 'TRACK_LOADED'
     ) {
-        const track = tracks?.[0];
-        if (!track) {
-            throw new TitanBotError('No results', ErrorTypes.USER_INPUT, 'No results found for that query.');
-        }
+        const track = tracks[0];
 
         if (isDuplicateTrack(player, track)) {
             throw new TitanBotError(

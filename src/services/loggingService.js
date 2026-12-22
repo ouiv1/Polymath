@@ -1,6 +1,7 @@
 // loggingService.js
 
 import { ChannelType } from 'discord.js';
+import { targetEmbed } from './embedColors.js';
 import { getGuildConfig, updateGuildConfig } from './config/guildConfig.js';
 import { logger } from '../utils/logger.js';
 import {
@@ -14,6 +15,7 @@ import {
 const LOG_DESTINATIONS = ['audit', 'applications', 'reports'];
 
 const EVENT_TYPES = {
+  MODERATION_GUARD: 'moderation.guard',
   MODERATION_BAN: 'moderation.ban',
   MODERATION_KICK: 'moderation.kick',
   MODERATION_MUTE: 'moderation.mute',
@@ -63,6 +65,7 @@ const EVENT_TYPES = {
 };
 
 const EVENT_COLORS = {
+  'moderation.guard': 0x9E1237,
   'moderation.ban': 0x721919,
   'moderation.kick': 0xFFA500,
   'moderation.mute': 0xF1C40F,
@@ -103,6 +106,7 @@ const EVENT_COLORS = {
 };
 
 const EVENT_ICONS = {
+  'moderation.guard': '🛡️',
   'moderation.ban': '🔨',
   'moderation.kick': '👢',
   'moderation.mute': '🔇',
@@ -248,7 +252,7 @@ export async function logEvent({
 
     const embed = createLogEmbed(guild, eventType, data);
 
-    const messageOptions = { embeds: [embed] };
+    const messageOptions = { embeds: [targetEmbed(embed, 'logging')] };
     if (content) {
       messageOptions.content = content;
     }

@@ -1,15 +1,4 @@
 import { existsSync, readFileSync } from 'fs';
-import path from 'path';
-import { fileURLToPath } from 'url';
-
-const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
-
-function parseBoolean(value, defaultValue = false) {
-    if (value === undefined || value === null || value === '') {
-        return defaultValue;
-    }
-    return ['true', '1', 'yes'].includes(String(value).toLowerCase());
-}
 
 function parseNodesFromEnv() {
     const raw = process.env.LAVALINK_NODES?.trim();
@@ -36,10 +25,9 @@ function parseNodesPayload(parsed) {
 }
 
 function loadNodesFromFile() {
-    const nodesFile = process.env.LAVALINK_NODES_FILE?.trim()
-        || path.join(projectRoot, 'lavalink', 'nodes.json');
+    const nodesFile = process.env.LAVALINK_NODES_FILE?.trim();
 
-    if (!existsSync(nodesFile)) {
+    if (!nodesFile || !existsSync(nodesFile)) {
         return null;
     }
 
@@ -51,29 +39,33 @@ function loadNodesFromFile() {
     }
 }
 
+function normalizeNode(node) {
+    if (typeof node?.host !== 'string' || typeof node.password !== 'string' || !node.password.trim()) return null;
+    const host = node.host.trim().toLowerCase();
+    if (!/^[a-z0-9.-]+$/.test(host)) return null;
+    const local = host === 'localhost' || host === '127.0.0.1' || host.endsWith('.railway.internal')
+        || (host === 'lavalink' && process.env.POLYMATH_COMPOSE === 'true');
+    const tls = String(node.secure ?? !local).toLowerCase();
+    if (!['true', 'false', '1', '0'].includes(tls)) return null;
+    const secure = tls === 'true' || tls === '1';
+    if (!secure && !local) return null;
+    const port = Number(node.port || 2333);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+    return { ...node, host, port, secure, name: node.name || host };
+}
+
 export function getLavalinkNodes() {
-    const fromJson = parseNodesFromEnv();
-    if (fromJson?.length) {
-        return fromJson;
-    }
-
-    const fromFile = loadNodesFromFile();
-    if (fromFile?.length) {
-        return fromFile;
-    }
-
-    const host = process.env.LAVALINK_HOST || 'localhost';
-    const port = Number(process.env.LAVALINK_PORT || 2333);
-    const password = process.env.LAVALINK_PASSWORD || 'youshallnotpass';
-    const secure = parseBoolean(process.env.LAVALINK_SECURE, false);
-
-    return [{
-        host,
-        port,
-        password,
-        secure,
-        name: process.env.LAVALINK_NAME || 'Main',
+    // Voice session credentials are shared with the selected node. Never fall
+    // back to an unselected third-party service if configuration is missing.
+    const host = process.env.LAVALINK_HOST?.trim();
+    let nodes;
+    if (process.env.LAVALINK_NODES?.trim()) nodes = parseNodesFromEnv();
+    else if (host) nodes = [{
+        host, port: process.env.LAVALINK_PORT, password: process.env.LAVALINK_PASSWORD,
+        secure: process.env.LAVALINK_SECURE || undefined, name: process.env.LAVALINK_NAME || 'Main',
     }];
+    else nodes = loadNodesFromFile();
+    return (nodes || []).map(normalizeNode).filter(Boolean);
 }
 
 export const lavalinkConfig = {

@@ -1,4 +1,5 @@
 import { logger } from '../../utils/logger.js';
+import { managedRoleRestriction } from '../reactionRoleService.js';
 import { getLevelingConfig, getUserLevelData, saveLevelingConfig } from './leveling.js';
 
 import { getUserLevelPrefix } from '../../utils/database/keys.js';
@@ -28,6 +29,7 @@ async function listLevelUserIds(client, guildId) {
 async function tryAwardRole(member, roleId, level) {
     const role = member.guild.roles.cache.get(roleId) || (await member.guild.roles.fetch(roleId).catch(() => null));
     if (!role || member.roles.cache.has(roleId)) return false;
+    if (await managedRoleRestriction(member.guild.client, member.guild, role, { selfService: true })) return false;
 
     await member.roles.add(role, `Level ${level} reward (startup sync)`);
     return true;

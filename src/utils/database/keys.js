@@ -4,6 +4,8 @@
  */
 
 export const getGuildConfigKey = (guildId) => `guild:${guildId}:config`;
+export const EMBED_COLOR_PREFIX = 'embedColors:';
+export const getEmbedColorsKey = guildId => EMBED_COLOR_PREFIX + guildId;
 export const getGuildBirthdaysKey = (guildId) => `guild:${guildId}:birthdays`;
 export const getBirthdayLeftBackupKey = (guildId) => `guild:${guildId}:birthdays:left`;
 export const getBirthdayTrackingKey = (guildId) => `guild:${guildId}:birthdays:tracking`;

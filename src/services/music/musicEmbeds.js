@@ -55,11 +55,11 @@ export function buildNowPlayingEmbed(track, player, guildData) {
         ? (requester.username || requester.tag || 'Unknown')
         : 'Unknown';
 
-    const position = formatDuration(player?.position || 0);
+    const position = player?.position ? formatDuration(player.position) : '0:00';
     const duration = formatDuration(track?.info?.length || 0);
 
     return createEmbed({
-        title: 'Now Playing',
+        title: player?.paused ? 'Paused' : 'Now Playing',
         description: track?.info?.title || 'Unknown track',
         color: 'primary',
         fields: [
@@ -71,7 +71,7 @@ export function buildNowPlayingEmbed(track, player, guildData) {
             { name: 'Queue', value: `${player?.queue?.length || 0} track(s)`, inline: true },
         ],
         thumbnail: getTrackArtwork(track),
-        footer: player?.paused ? 'Paused' : 'Playing',
+        footer: 'Polymath  •  Midnight Sessions',
     });
 }
 

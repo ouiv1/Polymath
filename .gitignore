@@ -82,6 +82,10 @@ web_modules/
 
 # dotenv environment variable files
 .env
+.env.*
+!.env.example
+*.pem
+*.key
 .env.development.local
 .env.test.local
 .env.production.local

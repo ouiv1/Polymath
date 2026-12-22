@@ -13,6 +13,7 @@ import { getGuildConfig } from './config/guildConfig.js';
 import { getTicketData, saveTicketData, deleteTicketData, getOpenTicketCountForUser, incrementTicketCounter } from '../utils/database.js';
 import { logger } from '../utils/logger.js';
 import { createEmbed, errorEmbed } from '../utils/embeds.js';
+import { targetEmbed } from './embedColors.js';
 import { logTicketEvent } from '../utils/ticket/ticketLogging.js';
 import { createError, ErrorTypes } from '../utils/errorHandler.js';
 import { ensureTypedServiceError, wrapServiceBoundary } from '../utils/serviceErrorBoundary.js';
@@ -205,7 +206,7 @@ export async function createTicket(guild, member, categoryId, reason = 'No reaso
     
     const ticketMessage = await channel.send({ 
       content: messageContent,
-      embeds: [embed],
+      embeds: [targetEmbed(embed, 'ticket')],
       components: [row] 
     });
 
@@ -279,7 +280,7 @@ export async function closeTicket(channel, closer, reason = 'No reason provided'
             footer: { text: `Ticket ID: ${ticketData.id}` }
           });
 
-          await ticketCreator.send({ embeds: [dmEmbed] });
+          await ticketCreator.send({ embeds: [targetEmbed(dmEmbed, 'ticket', channel.guild.id)] });
 
           try {
             const feedbackEmbed = createEmbed({
@@ -309,7 +310,7 @@ export async function closeTicket(channel, closer, reason = 'No reason provided'
             );
 
             await ticketCreator.send({
-              embeds: [feedbackEmbed],
+              embeds: [targetEmbed(feedbackEmbed, 'ticket', channel.guild.id)],
               components: [starsRow, declineRow],
             });
           } catch (feedbackError) {
@@ -366,7 +367,7 @@ export async function closeTicket(channel, closer, reason = 'No reason provided'
       });
       
       await ticketMessage.edit({ 
-        embeds: [updatedEmbed],
+        embeds: [targetEmbed(updatedEmbed, 'ticket')],
 components: []
       });
     }
@@ -391,7 +392,7 @@ components: []
         .setEmoji('🗑️')
     );
     
-    await channel.send({ embeds: [closeEmbed], components: [controlRow] });
+    await channel.send({ embeds: [targetEmbed(closeEmbed, 'ticket')], components: [controlRow] });
     
     await logTicketEvent({
       client: channel.client,
@@ -453,7 +454,7 @@ export async function claimTicket(channel, claimer) {
       const row = buildTicketControlRow({ claimedBy: claimer.id });
       
       await ticketMessage.edit({ 
-        embeds: [embed],
+        embeds: [targetEmbed(embed, 'ticket')],
         components: [row] 
       });
     }
@@ -478,9 +479,9 @@ export async function claimTicket(channel, claimer) {
     );
 
     if (claimStatusMessage) {
-      await claimStatusMessage.edit({ embeds: [claimEmbed], components: [unclaimRow] });
+      await claimStatusMessage.edit({ embeds: [targetEmbed(claimEmbed, 'ticket')], components: [unclaimRow] });
     } else {
-      await channel.send({ embeds: [claimEmbed], components: [unclaimRow] });
+      await channel.send({ embeds: [targetEmbed(claimEmbed, 'ticket')], components: [unclaimRow] });
     }
     
     await logTicketEvent({
@@ -579,7 +580,7 @@ export async function reopenTicket(channel, reopener) {
       const row = buildTicketControlRow({ claimedBy: ticketData.claimedBy });
       
       await ticketMessage.edit({ 
-        embeds: [embed],
+        embeds: [targetEmbed(embed, 'ticket')],
         components: [row] 
       });
     }
@@ -598,9 +599,9 @@ export async function reopenTicket(channel, reopener) {
     );
 
     if (closeStatusMessage) {
-      await closeStatusMessage.edit({ embeds: [reopenEmbed], components: [] });
+      await closeStatusMessage.edit({ embeds: [targetEmbed(reopenEmbed, 'ticket')], components: [] });
     } else {
-      await channel.send({ embeds: [reopenEmbed] });
+      await channel.send({ embeds: [targetEmbed(reopenEmbed, 'ticket')] });
     }
     
     return { ticketData, movedToOpenCategory, openCategoryMoveFailed };
@@ -716,7 +717,7 @@ export async function deleteTicket(channel, deleter) {
       footer: { text: `Ticket ID: ${ticketData.id}` }
     });
     
-    await channel.send({ embeds: [deleteEmbed] });
+    await channel.send({ embeds: [targetEmbed(deleteEmbed, 'ticket')] });
     
     await logTicketEvent({
       client: channel.client,
@@ -800,7 +801,7 @@ export async function deleteTicket(channel, deleter) {
                 });
 
                 await transcriptChannel.send({
-                  embeds: [transcriptEmbed],
+                  embeds: [targetEmbed(transcriptEmbed, 'ticket')],
                   files: [attachment]
                 });
 
@@ -901,7 +902,7 @@ export async function unclaimTicket(channel, unclaimer) {
       const row = buildTicketControlRow();
       
       await ticketMessage.edit({ 
-        embeds: [embed],
+        embeds: [targetEmbed(embed, 'ticket')],
         components: [row] 
       });
     }
@@ -919,7 +920,7 @@ export async function unclaimTicket(channel, unclaimer) {
       });
       
       await claimMessage.edit({ 
-        embeds: [unclaimEmbed],
+        embeds: [targetEmbed(unclaimEmbed, 'ticket')],
         components: []
       });
     } else {
@@ -929,7 +930,7 @@ export async function unclaimTicket(channel, unclaimer) {
         color: '#f39c12'
       });
       
-      await channel.send({ embeds: [unclaimEmbed] });
+      await channel.send({ embeds: [targetEmbed(unclaimEmbed, 'ticket')] });
     }
     
     await logTicketEvent({
@@ -1011,7 +1012,7 @@ export async function updateTicketPriority(channel, priority, updater) {
         footer: embed.footer
       });
       
-      await ticketMessage.edit({ embeds: [updatedEmbed] });
+      await ticketMessage.edit({ embeds: [targetEmbed(updatedEmbed, 'ticket')] });
     }
     
     const updateEmbed = createEmbed({
@@ -1020,7 +1021,7 @@ export async function updateTicketPriority(channel, priority, updater) {
       color: priorityInfo.color
     });
     
-    await channel.send({ embeds: [updateEmbed] });
+    await channel.send({ embeds: [targetEmbed(updateEmbed, 'ticket')] });
     
     await logTicketEvent({
       client: channel.client,
