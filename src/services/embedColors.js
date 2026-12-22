@@ -4,7 +4,7 @@ import { EMBED_COLOR_PREFIX, getEmbedColorsKey } from '../utils/database/keys.js
 import { Mutex } from '../utils/mutex.js';
 
 export const AUTOMATED_TARGETS = [
-    'reactroles', 'welcome', 'goodbye', 'logging', 'alerts', 'music',
+    'reactroles', 'welcome', 'goodbye', 'logging', 'music',
     'birthday', 'giveaway', 'leveling', 'ticket', 'verification',
 ];
 

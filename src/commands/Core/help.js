@@ -91,12 +91,10 @@ export async function createInitialHelpMenu(client) {
                 inline: false,
             },
             {
-                name: 'Roles and announcements',
+                name: 'Roles and embed colors',
                 value: [
                     '`/reactroles setup` creates a panel. Edit it with `/reactroles dashboard`.',
                     '`/polymath role give` and `/polymath role take` change a member’s roles.',
-                    '`/polymath alerts set` chooses a creator, channel and separate stream and video pings.',
-                    '`/polymath alerts test` previews an alert privately, checks a creator or sends a test.',
                     '`/polymath colors set` changes embed colors for the server, a category or a command.',
                 ].join('\n'),
                 inline: false,

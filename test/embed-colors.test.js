@@ -81,7 +81,7 @@ test('automatic sends, explicit choices and theme defaults can share one Discord
         targetEmbed({ title: 'Birthday', color: 123 }, 'birthday'),
         preserveEmbedColor(new EmbedBuilder().setTitle('My color').setColor(0)),
         targetEmbed({ title: 'Queue' }, 'music'),
-        targetEmbed({ title: 'Alerts' }, 'alerts'),
+        targetEmbed({ title: 'Welcome' }, 'welcome'),
     ));
     assert.deepEqual(embeds.map(embed => embed.color), [2, 3, 0, 4, 1]);
     const dm = serialize({ client }, targetEmbed({ title: 'DM' }, 'verification', 'one'));

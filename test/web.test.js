@@ -73,30 +73,20 @@ test('limiter bounds both peer count and window size and resets', t => {
     assert.equal(attempt('b'), 200);
 });
 
-test('relay is opt-in, authenticates before parsing and returns generic errors', async t => {
+test('old webhook requests return 404 even if a deployment still has the secret', async t => {
     const saved = process.env.ALERTS_WEBHOOK_SECRET;
     t.after(() => {
         if (saved === undefined) delete process.env.ALERTS_WEBHOOK_SECRET;
         else process.env.ALERTS_WEBHOOK_SECRET = saved;
     });
     const secret = 's'.repeat(32);
-    const client = { isReady: () => false };
-    const relay = (app, body, headers = {}) => request(app, '/hooks/alerts', {
-        method: 'POST', body, headers: {
-            'content-type': 'application/json', authorization: 'Bearer ' + secret, ...headers,
-        },
-    });
-    delete process.env.ALERTS_WEBHOOK_SECRET;
-    assert.equal((await relay(createWebApp(client), '{')).status, 404);
     process.env.ALERTS_WEBHOOK_SECRET = secret;
-    const app = createWebApp(client);
-    assert.equal((await relay(app, '{', { authorization: '' })).status, 401);
-    assert.equal((await relay(app, '{}', { 'content-type': 'text/plain' })).status, 415);
-    assert.equal((await relay(app, '{}', { 'content-encoding': 'gzip' })).status, 415);
-    assert.equal((await relay(app, ' '.repeat(8193))).status, 413);
-    const invalid = await relay(app, '{' + secret);
-    assert.equal(invalid.status, 400);
-    assert.equal(invalid.body, 'Bad Request');
-    const event = { guildId: '123456789012345678', creator: 'alice', platform: 'tiktok', kind: 'video', id: '124' };
-    assert.equal((await relay(app, JSON.stringify(event))).status, 503);
+    const app = createWebApp({});
+    const response = await request(app, '/hooks/alerts', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: 'Bearer ' + secret },
+        body: '{}',
+    });
+    assert.equal(response.status, 404);
+    assert.equal(response.body, 'Not Found');
 });

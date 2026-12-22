@@ -1,6 +1,4 @@
-import { promisify } from 'node:util';
 import express from 'express';
-import { alertsWebhook, hasRelay } from './alerts/index.js';
 
 // Limit socket peers rather than trusting forwarded addresses. A proxy may
 // share a quota between clients, so probes use an independent counter.
@@ -65,12 +63,8 @@ export function createWebApp(client) {
         const ready = client.isReady() && client.db?.getStatus?.()?.isDegraded === false;
         res.status(ready ? 200 : 503).json({ ready });
     });
-    if (hasRelay()) {
-        const parse = promisify(express.json({ limit: '8kb', inflate: false, strict: true }));
-        app.post('/hooks/alerts', (req, res) => alertsWebhook(req, res, client, parse));
-    }
     app.use((req, res) => res.sendStatus(404));
-    // Never return raw parser messages, request contents or stack traces.
+    // Never return raw errors, request contents or stack traces.
     app.use((error, req, res, next) => {
         if (res.headersSent) return res.end();
         res.sendStatus([400, 413, 415].includes(error.status) ? error.status : 500);

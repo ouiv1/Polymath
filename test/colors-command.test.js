@@ -84,9 +84,10 @@ test('autocomplete offers matching presets, commands and features within the Dis
     assert.ok(set.options.every(option => option.autocomplete));
     assert.equal((await choices('color', 'crim'))[0].value, '#980C30');
     assert.equal((await choices('target', 'reaction role'))[0].value, 'reactroles');
-    assert.equal((await choices('target', 'alerts'))[0].value, 'alerts');
+    assert.equal((await choices('target', 'welcome'))[0].value, 'welcome');
+    assert.deepEqual(await choices('target', 'alerts'), []);
     assert.equal((await choices('target', '')).length, 25);
     assert.equal((await choices('target', '/command29'))[0].value, 'command29');
     assert.equal((await choices('target', 'all', 'reset'))[0].value, 'all');
-    assert.equal((await run('set', { color: 'blue', target: 'alerts' })).color, 0x3498DB);
+    assert.equal((await run('set', { color: 'blue', target: 'welcome' })).color, 0x3498DB);
 });

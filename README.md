@@ -1,6 +1,6 @@
 # Polymath
 
-See the [Polymath setup guide](POLYMATH.md) for Railway variables, music sources, emoji role panels, moderation and creator announcements.
+See the [Polymath setup guide](POLYMATH.md) for Railway variables, music sources, emoji role panels and moderation.
 
 ## Original TitanBot documentation
 

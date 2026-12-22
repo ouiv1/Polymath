@@ -5,7 +5,7 @@ import { logger } from '../../../utils/logger.js';
 const data = new SlashCommandBuilder()
     .setName('security')
     .setDescription('Server owner emergency controls')
-    .addSubcommand(sub => sub.setName('lock').setDescription('Pause commands, role changes, alerts and automatic enforcement'))
+    .addSubcommand(sub => sub.setName('lock').setDescription('Pause commands, role changes and automatic enforcement'))
     .addSubcommand(sub => sub.setName('unlock').setDescription('Resume Polymath in this server'))
     .addSubcommand(sub => sub.setName('status').setDescription('Check whether this server is locked'));
 

@@ -41,16 +41,20 @@ test('one guild-only slash command groups staff actions and owner emergency cont
     assert.equal(data.name, 'polymath');
     assert.deepEqual(data.contexts, [0]);
     assert.deepEqual(data.options.flatMap(group => group.options.map(sub => group.name + ' ' + sub.name)).sort(), [
-        'alerts list', 'alerts remove', 'alerts set', 'alerts test', 'colors reset', 'colors set', 'colors show',
+        'colors reset', 'colors set', 'colors show',
         'guard identify', 'guard setup', 'guard status', 'role give', 'role take',
         'security lock', 'security status', 'security unlock',
     ]);
     assert.ok(getPrefixRestriction(polymath, ['role', 'give']).blocked);
     const reply = await polymath.execute({
         guild: {}, memberPermissions: new PermissionsBitField(),
-        options: { getSubcommandGroup: () => 'alerts' }, reply: value => value,
+        options: { getSubcommandGroup: () => 'colors' }, reply: value => value,
     });
     assert.match(reply.content, /Manage Server/);
+    const stale = await polymath.execute({
+        options: { getSubcommandGroup: () => 'alerts' }, reply: value => value,
+    });
+    assert.match(stale.content, /no longer available/);
 });
 
 test('crimson help menu and player retain emoji, branding and playback state', async () => {

@@ -14,13 +14,10 @@ Keep your existing bot service and database. Review the following [service varia
 | `POSTGRES_CA_CERT` | If PostgreSQL uses a private certificate authority, provide its trusted PEM certificate. The database hostname must match the certificate. |
 | `PROTECTED_ROLE_IDS` | Comma-separated Discord role IDs. Include staff and any other roles that the bot should leave alone. An invalid ID pauses changes covered by the role policy. |
 | `LAVALINK_HOST`, `LAVALINK_PORT`, `LAVALINK_PASSWORD`, `LAVALINK_SECURE` | Choose a trusted music server. Use a hostname without a scheme. External hosts require TLS. An existing `LAVALINK_NODES` JSON array overrides these values. Leave `LAVALINK_NODES_FILE` unset unless you supply a trusted file. Without a valid configuration music stays disabled. |
-| `YOUTUBE_API_KEY` | YouTube Data API v3 key for live detection. Public upload checks work without one. |
-| `TWITCH_CLIENT_ID`, `TWITCH_CLIENT_SECRET` | Set both for Twitch streams and videos. Use Twitch app credentials, separate from Discord's application ID. |
-| `ALERTS_WEBHOOK_SECRET` | Only for a trusted event relay. Use 32–256 random printable ASCII characters without spaces. One secret covers all subscribed servers. TikTok requires this integration. |
 | `CORS_ORIGIN` | Leave empty for server-to-server requests. For browser access list exact HTTPS origins separated by commas. Wildcards are ignored. |
 | `LOG_MESSAGE_CONTENT`, `LOG_TO_FILE` | Both default to false. The first enables short, redacted excerpts of edited and deleted messages in Discord audit logs. The second enables rotating application logs on disk. Neither clears existing logs. |
 
-Use one running bot instance so polling, security locks, moderation counters and case writes stay coordinated. The Dockerfile runs Node 26 as a non-root user. On startup the bot restores locks from PostgreSQL before connecting to Discord. Production startup stops if storage or lock restoration fails. Use `/ready` for deployment readiness. Use `/health` only to check the web process. These endpoints no longer display internal metrics. The service does not need a public domain for Discord or outbound polling.
+Use one running bot instance so security locks, moderation counters and case writes stay coordinated. The Dockerfile runs Node 26 as a non-root user. On startup the bot restores locks from PostgreSQL before connecting to Discord. Production startup stops if storage or lock restoration fails. Use `/ready` for deployment readiness. Use `/health` only to check the web process. These endpoints no longer display internal metrics. The service does not need a public domain for Discord.
 
 **Before deploying**, confirm PostgreSQL accepts verified TLS. The bot applies its own [PostgreSQL TLS settings](https://node-postgres.com/features/ssl) and ignores SSL parameters in the URL. If a private service cannot support verified TLS, `POSTGRES_SSL=false` is accepted only for a private `.railway.internal` hostname, loopback or the local Compose database. This turns off PostgreSQL TLS. Prefer a matching hostname and trusted CA. Never use the public database proxy for unencrypted traffic.
 
@@ -38,7 +35,7 @@ For local Compose, set a unique `POSTGRES_PASSWORD` in the ignored environment f
 
 Only the Discord server owner can use `/polymath security lock`, `/polymath security status` and `/polymath security unlock`. The owner can recover even if the Community command category is disabled inside the bot. Keep the owner able to run slash commands in Discord.
 
-Locking pauses new commands, buttons and forms, automatic role assignments, creator announcements and automatic guard enforcement in this server. It requests a voice disconnect. Audit logs and unrelated scheduled jobs may continue. The lock does not change Discord permissions, freeze the server itself, cancel requests already sent, or undo completed actions. If a lock cannot be saved, it lasts only for the current process. Restore database access and repeat the lock before restarting. A failed unlock keeps the lock active.
+Locking pauses new commands, buttons and forms, automatic role assignments and automatic guard enforcement in this server. It requests a voice disconnect. Audit logs and unrelated scheduled jobs may continue. The lock does not change Discord permissions, freeze the server itself, cancel requests already sent, or undo completed actions. If a lock cannot be saved, it lasts only for the current process. Restore database access and repeat the lock before restarting. A failed unlock keeps the lock active.
 
 ### Protection and staff commands
 
@@ -95,59 +92,6 @@ Join voice, then use `/play` with a link or a title. Choose YouTube, SoundCloud 
 
 Use a [Lavalink 4.2 or newer node with DAVE support](https://github.com/lavalink-devs/Lavalink/releases/tag/4.2.0). Check for [YouTube source support](https://github.com/lavalink-devs/youtube-source), SoundCloud and [LavaSrc](https://github.com/topi314/LavaSrc) with Spotify enabled. Configure search credentials and playable sources on the node. Spotify metadata is used to match audio elsewhere, so a match may be missing or differ from the original. Public node capabilities can change.
 
-### Creator announcements
-
-With **Manage Server**, use `/polymath alerts set` and select a platform, creator and channel. New subscriptions default to all available events with pings off. To edit an alert, select the same creator and supply only the options you want to change. Check `/polymath alerts list` for channels, pings and delivery status. Use `/polymath alerts remove` to stop following a creator. Each server can follow up to 20 creators.
-
-| Alert | Choose a role | Or choose a broadcast or turn pings off |
-| --- | --- | --- |
-| Streams | `live_role` | `live_ping` → @here, @everyone or Off |
-| Videos | `video_role` | `video_ping` → @here, @everyone or Off |
-
-Each event has one audience. For example, select **Stream Alerts** in `live_role` and **@here** in `video_ping`. Choosing **Off** clears the previous role or broadcast for that event. Use `events` to change which announcements get posted.
-
-Both you and Polymath need permission to send messages and mention the chosen audience in the destination. Polymath also needs **Embed Links**. If a role disappears or Polymath loses permission to mention it, announcements continue without a ping.
-
-#### Testing an alert
-
-Run `/polymath alerts test` and choose **YouTube** or **Twitch** and **Live stream** or **Video**. The default private sample works without a creator or provider credentials. Choose a saved creator to preview its filter, channel and ping. Tests leave event history unchanged.
-
-| Mode | What happens |
-| --- | --- |
-| Private sample | Shows only you a sample. Nobody gets pinged. |
-| Post sample without pings | Posts a labeled test in the selected channel or the creator’s saved channel. |
-| Post sample and actually ping the saved audience | **Sends a real ping** for an enabled event in the saved channel. You cannot override the destination. |
-| Check YouTube or Twitch privately | Looks up the creator and shows a matching event or explains why none was found. YouTube checks the recent feed and skips the scheduled live search. |
-
-You can save YouTube and Twitch alerts before configuring credentials. Check the delivery status before relying on them. Inactive alerts start working when the required credentials or relay are available.
-
-#### Provider setup
-
-| Platform | Creator field | Delivery |
-| --- | --- | --- |
-| YouTube | 24-character channel ID starting with `UC` | [Public feed](https://developers.google.com/youtube/v3/guides/push_notifications) for uploads. An API key distinguishes upcoming, live and recorded videos. Without a key, a live feed item can appear as an upload. |
-| Twitch | Channel login | [Helix](https://dev.twitch.tv/docs/api/reference/) for active streams and newly published public videos. |
-| TikTok | Username | A trusted relay must send events. [TikTok's listed webhook events](https://developers.tiktok.com/docs/en/webhooks-events) omit general live starts. |
-
-Polling runs about every three minutes. A separate YouTube live search rotates through one creator every 18 minutes to limit quota use. Brief streams can be missed. Polling skips uploads published before subscription and may announce a stream already in progress. The bot remembers the last 100 event IDs per subscription.
-
-### Optional relay
-
-The relay needs a reachable HTTPS address for the bot, a matching subscription, and the shared secret. It must detect the event and send the JSON below to `POST /hooks/alerts` with `Content-Type: application/json` and `Authorization: Bearer <secret>`. Setting the secret alone does not start TikTok monitoring.
-
-```json
-{
-  "guildId": "123456789012345678",
-  "platform": "tiktok",
-  "creator": "example_creator",
-  "kind": "live",
-  "id": "1234567890123456789",
-  "title": "Evening stream"
-}
-```
-
-Use strings for IDs. For `video`, supply the actual video ID. For `live`, use a stable ID for that broadcast. Twitch and TikTok IDs are numeric and YouTube IDs have 11 characters. The title is optional plain text. The bot builds the link and uses the saved Discord channel. HTTP 204 covers delivery and duplicates. Check the payload for 400, authorization for 401, the subscription or disabled relay for 404, and bot readiness and posting permissions for 503.
-
 ## Local checks
 
-Run `npm test` with the locked dependencies installed. The tests use simulated Discord, storage and provider responses. After deployment, verify a disposable role, a log-only rule, a track from each enabled music source and a creator announcement in a private test channel before using public destinations.
+Run `npm test` with the locked dependencies installed. The tests use simulated Discord and storage responses. After deployment, verify a disposable role, a log-only rule and a track from each enabled music source.
