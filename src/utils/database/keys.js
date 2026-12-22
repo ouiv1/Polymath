@@ -4,6 +4,8 @@
  */
 
 export const getGuildConfigKey = (guildId) => `guild:${guildId}:config`;
+export const getVideoSignupPrefix = guildId => `guild:${guildId}:video_signup:`;
+export const getVideoSignupKey = (guildId, messageId) => getVideoSignupPrefix(guildId) + messageId;
 export const EMBED_COLOR_PREFIX = 'embedColors:';
 export const getEmbedColorsKey = guildId => EMBED_COLOR_PREFIX + guildId;
 export const getGuildBirthdaysKey = (guildId) => `guild:${guildId}:birthdays`;

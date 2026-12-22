@@ -71,6 +71,16 @@ Run `/embedbuilder` and click **Set Images**. Drag a PNG, JPEG, GIF or WebP into
 
 Submit to preview your changes. Blank fields keep the current images. Use **Remove existing images** to clear either one. **Post Embed** also works with just an image. Polymath needs **Attach Files** in the destination channel to publish uploads and keep them attached to the post.
 
+### Video signups in the embed builder
+
+1. Run `/embedbuilder` and use **Edit Content** to describe the video, recording time and what volunteers will do.
+2. Open **Video Signups**. Choose **Staff only** for a private roster or **Everyone in this channel** for a public roster. Enter a participant limit from 1 to 999 or leave it blank for unlimited spots. Submit to enable signups on this draft.
+3. Check the visibility and limit in the control panel, then select **Post Embed** and the destination channel. Staff need **Manage Messages** in that channel.
+
+Each post has its own list and shows the participant count and who can see names. **Join Video** adds your Discord account once. **Leave** removes you and frees a spot, even when signups are closed. **View List** shows names in a private reply, 20 at a time, without pinging anyone. On staff-only posts, members can check their own status and only staff can see the roster.
+
+Staff can use **Close Signups** and **Reopen Signups** on the post. The list survives bot restarts. Choosing **Off** in the builder affects the current draft only. Signing up expresses interest in participating. Confirm recording and publishing permissions separately.
+
 ### Emoji role panels
 
 An administrator can run `/reactroles setup` with a channel, title, description, `role1` and `emoji1`. Add up to five pairs at creation. Use a single emoji like 🩸 or a local name like `:moon:`. Blank emoji fields default to 🦇.

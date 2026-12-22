@@ -2,6 +2,7 @@ import { createEmbed, successEmbed } from '../utils/embeds.js';
 import { InteractionHelper } from '../utils/interactionHelper.js';
 import { MessageFlags } from 'discord.js';
 import { logger } from '../utils/logger.js';
+import { withdrawVideoSignups } from '../services/videoSignups.js';
 
 import { replyUserError, ErrorTypes } from '../utils/errorHandler.js';
 import {
@@ -55,6 +56,11 @@ const wipedataConfirmHandler = {
 
       let deletedCount = 0;
       const deleteErrors = [];
+      try {
+        deletedCount += await withdrawVideoSignups(client, guildId, userId);
+      } catch {
+        deleteErrors.push('video signups');
+      }
 
       for (const key of dataKeyPatterns) {
         try {
@@ -111,6 +117,13 @@ const wipedataConfirmHandler = {
         }
       } catch (error) {
         logger.warn('Could not perform prefix search on database:', error);
+      }
+
+      if (deleteErrors.includes('video signups')) {
+        return await interaction.editReply({
+          content: 'I couldn’t remove all video signups. Try again or use Leave on the signup posts.',
+          embeds: [], components: [],
+        });
       }
 
       const successMessage =

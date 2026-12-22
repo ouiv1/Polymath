@@ -18,12 +18,15 @@ import {
     RadioGroupBuilder,
 } from 'discord.js';
 import { InteractionHelper } from '../../utils/interactionHelper.js';
+import { Mutex } from '../../utils/mutex.js';
 import { successEmbed } from '../../utils/embeds.js';
 import { logger } from '../../utils/logger.js';
 import { TitanBotError, replyUserError, ErrorTypes } from '../../utils/errorHandler.js';
 import { getColor } from '../../config/bot.js';
 import { formatHexColor, parseHexColor, preserveEmbedColor, resolveEmbedColor } from '../../services/embedColors.js';
 import { applyImages, downloadImage, imageModal, readImages } from './modules/embedImages.js';
+import { postVideoSignup } from '../../services/videoSignups.js';
+import { readSignups, signupModal, signupSummary } from './modules/videoSignupSettings.js';
 
 const MAX_FIELDS = 25;
 const IDLE_TIMEOUT = 900_000; 
@@ -57,13 +60,14 @@ function defaultColor(interaction) {
 }
 
 function hasContent(state) {
-    return state.title || state.description || state.fields.length || state.author?.name || state.image || state.thumbnail;
+    return state.title || state.description || state.fields.length || state.author?.name || state.image || state.thumbnail || state.signup;
 }
 
 function buildPreviewEmbed(state, uploads) {
     const embed = new EmbedBuilder();
 
     if (state.title)       embed.setTitle(state.title.substring(0, 256));
+    else if (state.signup) embed.setTitle('Video Signups');
     if (state.description) embed.setDescription(state.description.substring(0, 4096));
 
     embed.setColor(state.color);
@@ -99,7 +103,7 @@ function buildDashboardEmbed(state) {
         str.length > n ? str.substring(0, n) + '…' : str;
 
     const lines = [
-        `**Title** › ${state.title ?`\`${trunc(state.title, 40)}\`` : '`Not set`'}`,
+        `**Title** › ${state.title ?`\`${trunc(state.title, 40)}\`` : state.signup ? 'Video Signups' : '`Not set`'}`,
         `**Description** › ${state.description ?`${state.description.length} character(s)`: '`Not set`'}`,
         `**Color** › ${state.color ?`\`${state.color}\`` : '`Default`'}`,
         `**Author** › ${state.author?.name ?`\`${trunc(state.author.name, 30)}\`` : '`Not set`'}`,
@@ -108,6 +112,7 @@ function buildDashboardEmbed(state) {
         `**Image** › ${state.image ? '✅ Set' : '`Not set`'}`,
         `**Timestamp** › ${state.timestamp ? '✅ Enabled' : '`Disabled`'}`,
         `**Fields** › ${state.fields.length} / ${MAX_FIELDS}`,
+        `**Video Signups** › ${signupSummary(state.signup)}`,
     ];
 
     return new EmbedBuilder()
@@ -168,6 +173,11 @@ function buildMainMenu(state) {
 
     const tertiaryRow = new ActionRowBuilder().addComponents(
         new ButtonBuilder()
+            .setCustomId('eb_main_video_signups')
+            .setLabel('Video Signups')
+            .setStyle(state.signup ? ButtonStyle.Success : ButtonStyle.Secondary)
+            .setEmoji('🎬'),
+        new ButtonBuilder()
             .setCustomId('eb_main_reorder_fields')
             .setLabel('Reorder Fields')
             .setStyle(ButtonStyle.Secondary)
@@ -188,10 +198,19 @@ function buildMainMenu(state) {
     return [primaryRow, secondaryRow, tertiaryRow];
 }
 
-async function refreshDashboard(interaction, state) {
-    return await InteractionHelper.safeEditReply(interaction, {
-        embeds: [buildPreviewEmbed(state), buildDashboardEmbed(state)],
-        components: buildMainMenu(state),
+// Serialize preview changes for this builder so simultaneous image and signup
+// submissions render the latest committed draft. Never commit a failed preview.
+function refreshDashboard(interaction, state, patch = null, current = () => true) {
+    return Mutex.runExclusive(interaction, async () => {
+        if (state.closed || !current()) return false;
+        const next = patch ? { ...state, ...patch } : state;
+        const updated = await InteractionHelper.safeEditReply(interaction, {
+            embeds: [buildPreviewEmbed(next), buildDashboardEmbed(next)],
+            components: buildMainMenu(next),
+        });
+        if (!updated || state.closed || !current()) return false;
+        if (patch) Object.assign(state, patch);
+        return true;
     });
 }
 
@@ -477,10 +496,31 @@ async function handleSetImages(button, rootInteraction, state) {
     if (error) return submitted.reply({ content: error, flags: MessageFlags.Ephemeral });
 
     await submitted.deferUpdate();
-    const updated = await refreshDashboard(rootInteraction, { ...state, ...images });
-    if (updated) Object.assign(state, images);
-    else await submitted.followUp({
+    const updated = await refreshDashboard(rootInteraction, state, images);
+    if (!updated) await submitted.followUp({
         content: 'I couldn’t preview the images. Check your links or try smaller files.',
+        flags: MessageFlags.Ephemeral,
+    });
+}
+
+async function handleVideoSignups(button, rootInteraction, state) {
+    const id = 'eb_signups_' + button.id;
+    state.signupEditor = id;
+    if (!await InteractionHelper.safeShowModal(button, signupModal(id, state.signup))) return;
+    const submitted = await button.awaitModalSubmit({
+        filter: i => i.customId === id && i.user.id === button.user.id,
+        time: 120_000,
+    }).catch(() => null);
+    if (!submitted) return;
+    const { settings, error } = readSignups(submitted.fields);
+    if (error) return submitted.reply({ content: error, flags: MessageFlags.Ephemeral });
+    await submitted.deferUpdate();
+    const current = () => state.signupEditor === id;
+    const updated = await refreshDashboard(rootInteraction, state, { signup: settings }, current);
+    // Another modal or reset can supersede the draft while Discord edits it.
+    if (!updated && !current()) await refreshDashboard(rootInteraction, state);
+    if (!updated) await submitted.followUp({
+        content: 'The signup settings weren’t saved. Reopen Video Signups and try again.',
         flags: MessageFlags.Ephemeral,
     });
 }
@@ -820,6 +860,7 @@ async function handleReorderFields(selectInteraction, rootInteraction, state) {
 }
 
 async function handlePostEmbed(selectInteraction, rootInteraction, state, guild) {
+    const signup = state.signup;
     if (!hasContent(state)) {
         return selectInteraction.reply({
             content: 'Add an image, title, description or field before posting.',
@@ -838,7 +879,8 @@ async function handlePostEmbed(selectInteraction, rootInteraction, state, guild)
         embeds: [
             new EmbedBuilder()
                 .setTitle('Post Embed')
-                .setDescription('Select the channel where this embed will be sent.')
+                .setDescription('Select the channel where this embed will be sent.' +
+                    (signup ? '\n\n**Video Signups** · ' + signupSummary(signup) : ''))
                 .setColor(getColor('info')),
         ],
         components: [new ActionRowBuilder().addComponents(chanSelect)],
@@ -858,8 +900,20 @@ async function handlePostEmbed(selectInteraction, rootInteraction, state, guild)
             await chanInter.deferUpdate();
             const channel = chanInter.channels.first();
             if (!channel) return await notify('Could not resolve the selected channel.');
+            const actor = chanInter.member ?? rootInteraction.member;
+            const signupIssue = () => {
+                if (state.closed || state.signup !== signup) {
+                    return 'The signup settings changed. Review the preview and choose Post Embed again.';
+                }
+                if (!signup) return null;
+                const allowed = channel.guildId === rootInteraction.guildId && actor && channel.permissionsFor(actor)?.has([
+                    PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ManageMessages,
+                ]);
+                return allowed ? null : 'You need View Channel, Send Messages and Manage Messages in the destination to post video signups.';
+            };
+            const issue = signupIssue();
+            if (issue) return await notify(issue);
             if (!hasContent(state)) return await notify('This embed is now empty. Add content before posting.');
-
             const perms = channel.permissionsFor(guild.members.me);
             if (!perms?.has([PermissionFlagsBits.SendMessages, PermissionFlagsBits.EmbedLinks])) {
                 return await notify(`I need **Send Messages** and **Embed Links** in ${channel}.`);
@@ -873,14 +927,23 @@ async function handlePostEmbed(selectInteraction, rootInteraction, state, guild)
 
             // The modal's signed links are temporary. Attach the files to the permanent post.
             const files = await Promise.all(uploads.map(downloadImage));
-            await channel.send({ embeds: [embed], files });
+            const latestIssue = await Mutex.runExclusive(rootInteraction, signupIssue);
+            if (latestIssue) return await notify(latestIssue);
+            const payload = { embeds: [embed], files };
+            if (signup) {
+                await postVideoSignup(rootInteraction.client, channel, payload, signup);
+            } else {
+                await channel.send(payload);
+            }
             await chanInter.followUp({
                 embeds: [successEmbed('Embed Sent', `Your embed has been posted to ${channel}.`)],
                 flags: MessageFlags.Ephemeral,
             }).catch(() => {});
         } catch (error) {
             logger.warn('Embed builder could not publish the message', { code: error.code });
-            await notify('Unable to post the embed. Check channel permissions and try uploading the images again or using smaller files.').catch(() => {});
+            await notify(signup
+                ? 'Unable to post video signups. Check channel permissions, attachments and bot storage, then try again.'
+                : 'Unable to post the embed. Check channel permissions and try uploading the images again or using smaller files.').catch(() => {});
         }
     });
 }
@@ -924,7 +987,7 @@ export default {
     slashOnly: true,
     data: new SlashCommandBuilder()
         .setName('embedbuilder')
-        .setDescription('Build and post a fully custom embed with live preview')
+        .setDescription('Build a custom embed with a live preview and optional video signups')
         .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages),
 
     async execute(interaction) {
@@ -946,6 +1009,7 @@ export default {
                 image:       null,
                 timestamp:   false,
                 fields:      [],
+                signup:      null,
             };
 
             await refreshDashboard(interaction, state);
@@ -970,6 +1034,9 @@ export default {
                             break;
                         case 'eb_main_set_images':
                             await handleSetImages(ci, interaction, state);
+                            break;
+                        case 'eb_main_video_signups':
+                            await handleVideoSignups(ci, interaction, state);
                             break;
                         case 'eb_main_post_embed':
                             await handlePostEmbed(ci, interaction, state, guild);
@@ -1004,6 +1071,8 @@ export default {
                             state.image       = null;
                             state.timestamp   = false;
                             state.fields      = [];
+                            state.signup      = null;
+                            state.signupEditor = null;
                             await ci.deferUpdate();
                             await refreshDashboard(interaction, state);
                             break;
@@ -1025,8 +1094,9 @@ export default {
             });
 
             collector.on('end', async (_, reason) => {
+                state.closed = true;
                 if (reason === 'time') {
-                    await InteractionHelper.safeEditReply(interaction, { components: [] }).catch(() => {});
+                    await Mutex.runExclusive(interaction, () => InteractionHelper.safeEditReply(interaction, { components: [] })).catch(() => {});
                 }
             });
         } catch (error) {

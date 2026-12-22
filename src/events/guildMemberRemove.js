@@ -8,6 +8,7 @@ import { getServerCounters, updateCounter } from '../services/serverstatsService
 import { getGuildBirthdays, deleteBirthday } from '../utils/database.js';
 import { deleteUserLevelData } from '../services/leveling/leveling.js';
 import { logger } from '../utils/logger.js';
+import { withdrawVideoSignups } from '../services/videoSignups.js';
 
 export default {
   name: Events.GuildMemberRemove,
@@ -16,6 +17,11 @@ export default {
   async execute(member) {
     try {
         const { guild, user } = member;
+        try {
+            await withdrawVideoSignups(member.client, guild.id, user.id);
+        } catch (error) {
+            logger.warn('Could not withdraw video signups on member departure', { guildId: guild.id, code: error.code });
+        }
         
         const welcomeConfig = await getWelcomeConfig(member.client, guild.id);
         
