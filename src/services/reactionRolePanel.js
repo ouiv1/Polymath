@@ -4,6 +4,7 @@ import {
 } from 'discord.js';
 import { getColor } from '../config/bot.js';
 import { preserveEmbedColor, targetEmbed } from './embedColors.js';
+import { applyPanelImages } from '../commands/Reaction_roles/modules/panelImages.js';
 
 export const DEFAULT_EMOJI = '🦇';
 
@@ -22,44 +23,55 @@ export function resolveRoleEmoji(input, guild) {
     return emoji.toString();
 }
 
-function panelEmoji(panel, guild, id) {
+export function panelEmoji(panel, guild, id) {
     return resolveRoleEmoji(panel.emojis?.[id], guild) || DEFAULT_EMOJI;
 }
 
 export function roleListFields(panel, guild) {
     const fields = [];
+    const name = panel.heading || 'Available Roles';
     let value = '';
     for (const id of panel.roles) {
         const line = `${panelEmoji(panel, guild, id)} <@&${id}>`;
         if (value.length + line.length + 1 > 1024) {
-            fields.push({ name: 'Available Roles', value });
+            fields.push({ name, value });
             value = '';
         }
         value += (value ? '\n' : '') + line;
     }
-    fields.push({ name: 'Available Roles', value: value || 'None' });
+    fields.push({ name, value: value || 'None' });
     return fields;
 }
 
-export function panelPayload(panel, guild, title, description) {
+export function panelPayload(panel, guild, title, description, message, files) {
     const roles = panel.roles.map(id => guild.roles.cache.get(id)).filter(Boolean);
     const visible = { ...panel, roles: roles.map(role => role.id) };
+    const max = Math.min(panel.maxSelections ?? roles.length, roles.length);
+    const hint = panel.maxSelections === 1
+        ? 'Choose one role. Clear your selection to remove it.'
+        : panel.maxSelections
+            ? `Choose up to ${max} roles to keep. Clear your selection to remove them.`
+            : 'Select all roles you want to keep. Clear your selection to remove them.';
     const embed = new EmbedBuilder()
         .setTitle(title)
         .setDescription(description)
         .setColor(panel.color ?? getColor('info'))
         .addFields(roleListFields(visible, guild))
-        .setFooter({ text: 'Select all roles you want to keep. Clear your selection to remove them.' });
+        .setFooter({ text: panel.footer || hint });
+    applyPanelImages(embed, panel, message, files);
     if (panel.color == null) targetEmbed(embed, 'reactroles');
     else preserveEmbedColor(embed);
     if (!roles.length) return { embeds: [embed], components: [] };
     const menu = new StringSelectMenuBuilder()
         .setCustomId('reaction_roles')
-        .setPlaceholder('Choose your roles')
+        .setPlaceholder(panel.paused ? 'Role selection is paused' :
+            panel.placeholder || (panel.maxSelections === 1 ? 'Choose one role' : 'Choose your roles'))
+        .setDisabled(Boolean(panel.paused))
         .setMinValues(0)
-        .setMaxValues(roles.length)
+        .setMaxValues(max)
         .addOptions(roles.map(role => ({
-            label: role.name.slice(0, 100),
+            label: panel.roleLabels?.[role.id] || role.name.slice(0, 100),
+            description: panel.roleDescriptions?.[role.id],
             value: role.id,
             emoji: panelEmoji(panel, guild, role.id),
         })));

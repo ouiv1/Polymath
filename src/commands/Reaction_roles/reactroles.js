@@ -1,5 +1,5 @@
 import { getColor } from '../../config/bot.js';
-import { SlashCommandBuilder, PermissionFlagsBits, ChannelType, ActionRowBuilder, StringSelectMenuBuilder, StringSelectMenuOptionBuilder, ModalBuilder, TextInputBuilder, TextInputStyle, ButtonBuilder, ButtonStyle, MessageFlags, EmbedBuilder, LabelBuilder, CheckboxBuilder, TextDisplayBuilder } from 'discord.js';
+import { SlashCommandBuilder, PermissionFlagsBits, ChannelType, ActionRowBuilder, StringSelectMenuBuilder, ModalBuilder, TextInputBuilder, TextInputStyle, ButtonBuilder, ButtonStyle, MessageFlags, EmbedBuilder, LabelBuilder, CheckboxBuilder, TextDisplayBuilder } from 'discord.js';
 import { successEmbed, warningEmbed } from '../../utils/embeds.js';
 import { logger } from '../../utils/logger.js';
 import { createError, ErrorTypes, replyUserError } from '../../utils/errorHandler.js';
@@ -12,7 +12,9 @@ import {
 } from '../../utils/panelStatus.js';
 import { startDashboardSession } from '../../utils/dashboardSession.js';
 import { getReactionRoleKey } from '../../utils/database/keys.js';
-import { panelPayload, resolveRoleEmoji, roleListFields, roleEditorModal } from '../../services/reactionRolePanel.js';
+import { panelEmoji, panelPayload, resolveRoleEmoji, roleListFields, roleEditorModal } from '../../services/reactionRolePanel.js';
+import { roleOptionsModal, readRoleOptions } from './modules/roleOptions.js';
+import { panelImagesModal, preparePanelImages } from './modules/panelImages.js';
 import { formatHexColor, parseHexColor } from '../../services/embedColors.js';
 import { Mutex } from '../../utils/mutex.js';
 
@@ -127,7 +129,7 @@ export default {
                 const channel = guild.channels.cache.get(panel.channelId);
                 if (!channel) continue;
 
-                const cachedTitle = channel.messages?.cache?.get(panel.messageId)?.embeds?.[0]?.title;
+                const cachedTitle = panel.title ?? channel.messages?.cache?.get(panel.messageId)?.embeds?.[0]?.title;
                 const roleCount = Array.isArray(panel.roles) ? panel.roles.length : 0;
                 const label = cachedTitle
                     ? `${cachedTitle} (#${channel.name})`
@@ -267,7 +269,8 @@ async function handleSetup(interaction) {
             message.id,
             roleIds,
             emojis,
-            color
+            color,
+            { title, description }
         );
     } catch (saveError) {
         // The panel is already posted but its data failed to persist, so the dropdown
@@ -341,79 +344,59 @@ async function showPanelDashboard(interaction, panelData, discordMsg, guildId, g
     await InteractionHelper.safeEditReply(interaction, { ...payload, flags: DASHBOARD_EPHEMERAL });
 }
 
-function buildReactionRoleDashboardPayload(panelData, discordMsg, guildId, guild, panelStatus = null) {
-    const channel = guild.channels.cache.get(panelData.channelId);
-    const title = discordMsg?.embeds?.[0]?.title ?? 'Untitled Panel';
-    const showRepost = panelStatus?.exists === false && panelStatus?.reason === 'panel_deleted';
-
+function buildReactionRoleDashboardPayload(panel, message, guildId, guild, status) {
+    const title = message?.embeds?.[0]?.title ?? panel.title ?? 'Untitled Panel';
+    const missing = status?.exists === false && status.reason === 'panel_deleted';
+    const limit = panel.maxSelections ? `Up to ${panel.maxSelections}` : 'Any number';
+    const images = [panel.image && 'Large image', panel.thumbnail && 'Thumbnail'].filter(Boolean);
     const embed = new EmbedBuilder()
         .setTitle('Reaction Roles Dashboard')
-        .setDescription(
-            `**Title:** ${title}\n\nSelect an option below to modify a setting.${discordMsg ? `\n[Click Here to View Panel](${discordMsg.url})` : ''}`,
-        )
-        .setColor(getColor('info'))
+        .setDescription(title)
+        .setColor(panel.color ?? getColor('info'))
         .addFields(
-            { name: 'Panel Status', value: formatPanelStatusField(panelStatus), inline: false },
-            { name: 'Channel', value: channel ? `<#${channel.id}>` : '`Not found`', inline: true },
-            { name: 'Roles', value: `\`${panelData.roles.length} / 25\``, inline: true },
-            { name: 'Panel Color', value: formatHexColor(panelData.color) || 'Inherited', inline: true },
-            ...roleListFields(panelData, guild),
+            { name: 'Panel Status', value: status?.exists && panel.paused
+                ? (message?.url ? `⏸️ Paused · [view panel](${message.url})` : '⏸️ Paused')
+                : formatPanelStatusField(status), inline: true },
+            { name: 'Channel', value: `<#${panel.channelId}>`, inline: true },
+            { name: 'Roles', value: `${panel.roles.length} / 25`, inline: true },
+            { name: 'Selection', value: limit, inline: true },
+            { name: 'Panel Color', value: formatHexColor(panel.color) || 'Inherited', inline: true },
+            { name: 'Images', value: images.join(' · ') || 'None', inline: true },
+            ...roleListFields(panel, guild),
         )
-        .setFooter({ text: 'Dashboard closes after 10 minutes of inactivity' })
-        .setTimestamp();
+        .setFooter({ text: 'Changes update the public post immediately · Dashboard closes after 10 minutes' });
 
-    const buttons = [];
+    const button = (action, label, emoji, style = ButtonStyle.Secondary) => new ButtonBuilder()
+        .setCustomId(`rr_${action}_${guildId}`).setLabel(label).setEmoji(emoji).setStyle(style);
+    const buttons = missing ? [button('repost', 'Repost Panel', '📌', ButtonStyle.Primary)] : [
+        button('edit_text', 'Edit Text & Color', '✏️', ButtonStyle.Primary),
+        button('images', 'Set Images', '🖼️'),
+        button('menu', 'Menu Settings', '⚙️'),
+        panel.paused ? button('resume', 'Resume', '▶️', ButtonStyle.Success) : button('pause', 'Pause', '⏸️'),
+    ];
+    buttons.push(button('delete', 'Delete Panel', '🗑️', ButtonStyle.Danger));
+    const components = [new ActionRowBuilder().addComponents(buttons)];
+    if (missing) return { embeds: [embed], components };
 
-    if (showRepost) {
-        buttons.push(
-            new ButtonBuilder()
-                .setCustomId(`rr_repost_${guildId}`)
-                .setLabel('Repost Panel')
-                .setStyle(ButtonStyle.Primary)
-                .setEmoji('📌'),
-        );
+    const roles = panel.roles.map((id, index) => ({
+        label: guild.roles.cache.get(id)?.name || `Deleted role ${id}`,
+        description: `#${index + 1} · ${panel.roleLabels?.[id] || 'Edit emoji, label, description and position'}`.slice(0, 100),
+        emoji: panelEmoji(panel, guild, id),
+        value: id,
+    }));
+    if (roles.length) {
+        components.push(new ActionRowBuilder().addComponents(new StringSelectMenuBuilder()
+            .setCustomId(`rr_role_${guildId}`)
+            .setPlaceholder('Edit a role’s emoji, label, description or position')
+            .addOptions(roles)));
     }
-
-    buttons.push(
-        new ButtonBuilder()
-            .setCustomId(`rr_edit_text_${guildId}`)
-            .setLabel('Edit Text & Color')
-            .setStyle(ButtonStyle.Primary)
-            .setEmoji('✏️'),
-        new ButtonBuilder()
-            .setCustomId(`rr_delete_${guildId}`)
-            .setLabel('Delete Panel')
-            .setStyle(ButtonStyle.Danger)
-            .setEmoji('🗑️'),
-    );
-
-    const optionsSelect = new StringSelectMenuBuilder()
+    const actions = new StringSelectMenuBuilder()
         .setCustomId(`rr_opts_${guildId}`)
-        .setPlaceholder('Select an action...')
-        .addOptions(
-            new StringSelectMenuOptionBuilder()
-                .setLabel('Add or edit role')
-                .setDescription('Pair a role with an emoji or edit an existing pair')
-                .setValue('add_role')
-                .setEmoji('➕'),
-            ...(panelData.roles.length > 0
-                ? [
-                      new StringSelectMenuOptionBuilder()
-                          .setLabel('Remove Role')
-                          .setDescription('Remove a role from this panel')
-                          .setValue('remove_role')
-                          .setEmoji('➖'),
-                  ]
-                : []),
-        );
-
-    return {
-        embeds: [embed],
-        components: [
-            new ActionRowBuilder().addComponents(buttons),
-            new ActionRowBuilder().addComponents(optionsSelect),
-        ],
-    };
+        .setPlaceholder('Add or remove a role')
+        .addOptions({ label: 'Add role', value: 'add_role', emoji: '➕', description: 'Pair a Discord role with an emoji' });
+    if (roles.length) actions.addOptions({ label: 'Remove role', value: 'remove_role', emoji: '➖' });
+    components.push(new ActionRowBuilder().addComponents(actions));
+    return { embeds: [embed], components };
 }
 
 async function migrateReactionRoleMessageId(client, guildId, panelData, newMessageId) {
@@ -444,17 +427,22 @@ async function repostReactionRolePanel(guild, panelData, client, guildId, fallba
         );
     }
 
-    const title = fallbackEmbed?.title || 'Reaction Roles';
-    const description = fallbackEmbed?.description || 'Select your roles using the menu below.';
+    const title = panelData.title || fallbackEmbed?.title || 'Reaction Roles';
+    const description = panelData.description || fallbackEmbed?.description || 'Select your roles using the menu below.';
 
-    const sent = await channel.send(panelPayload(panelData, guild, title, description));
+    const next = { ...panelData, title, description };
+    // Files attached to a deleted post cannot be recovered from its replacement.
+    const lostUploads = ['image', 'thumbnail'].filter(key => next[key]?.startsWith('attachment://'));
+    for (const key of lostUploads) next[key] = null;
+    const sent = await channel.send(panelPayload(next, guild, title, description));
     try {
-        await migrateReactionRoleMessageId(client, guildId, panelData, sent.id);
+        await migrateReactionRoleMessageId(client, guildId, next, sent.id);
+        Object.assign(panelData, next);
     } catch (error) {
         await sent.delete().catch(() => {});
         throw error;
     }
-    return sent;
+    return { sent, lostUploads };
 }
 
 async function handleDashboard(interaction, selectedPanelId) {
@@ -490,27 +478,31 @@ async function handleDashboard(interaction, selectedPanelId) {
     const panelStatus = await getReactionRolePanelStatus(client, guild, panelData);
 
     const discordMsg = panelStatus.message || (await fetchPanelDiscordMessage(guild, panelData));
+    // Earlier panels only stored their text in Discord.
+    panelData = { ...panelData,
+        title: panelData.title ?? discordMsg?.embeds?.[0]?.title,
+        description: panelData.description ?? discordMsg?.embeds?.[0]?.description,
+    };
     const payload = buildReactionRoleDashboardPayload(panelData, discordMsg, guildId, guild, panelStatus);
 
     await startDashboardSession({
         interaction,
         ...payload,
         flags: DASHBOARD_EPHEMERAL,
-        selectMenuId: `rr_opts_${guildId}`,
-        buttonMatcher: (customId) =>
-            customId === `rr_edit_text_${guildId}` ||
-            customId === `rr_delete_${guildId}` ||
-            customId === `rr_repost_${guildId}`,
+        selectMenuId: [`rr_opts_${guildId}`, `rr_role_${guildId}`],
+        buttonMatcher: ['edit_text', 'images', 'menu', 'pause', 'resume', 'delete', 'repost']
+            .map(action => `rr_${action}_${guildId}`),
         onSelect: async (selectInteraction) => {
             requireAdmin(selectInteraction);
-            await handleRoleEditor(selectInteraction, interaction, panelData);
+            const action = selectInteraction.customId === `rr_role_${guildId}` ? 'role' : selectInteraction.values[0];
+            await editPanel(selectInteraction, interaction, panelData, action);
         },
         onButton: async (btnInteraction) => {
             requireAdmin(btnInteraction);
             if (btnInteraction.customId === `rr_repost_${guildId}`) {
                 await btnInteraction.deferUpdate();
                 const fallbackEmbed = discordMsg?.embeds?.[0];
-                const newMsg = await repostReactionRolePanel(
+                const { sent: newMsg, lostUploads } = await repostReactionRolePanel(
                     guild,
                     panelData,
                     client,
@@ -518,7 +510,8 @@ async function handleDashboard(interaction, selectedPanelId) {
                     fallbackEmbed,
                 );
                 await btnInteraction.followUp({
-                    embeds: [successEmbed('Panel Reposted', `Reaction role panel restored in ${newMsg.channel}.`)],
+                    embeds: [successEmbed('Panel Reposted', `Reaction role panel restored in ${newMsg.channel}.` +
+                        (lostUploads.length ? ' Use **Set Images** to upload the deleted files again.' : ''))],
                     flags: MessageFlags.Ephemeral,
                 });
                 await showPanelDashboard(
@@ -533,14 +526,11 @@ async function handleDashboard(interaction, selectedPanelId) {
                 return;
             }
 
-            if (btnInteraction.customId === `rr_edit_text_${guildId}`) {
-                await handleEditText(btnInteraction, interaction, panelData, guildId, guild, client);
-                return;
-            }
-
             if (btnInteraction.customId === `rr_delete_${guildId}`) {
-                await handleDeletePanel(btnInteraction, interaction, panelData, panels, guildId, guild, client);
+                return handleDeletePanel(btnInteraction, interaction, panelData, panels, guildId, guild, client);
             }
+            const action = btnInteraction.customId.slice(3, -(guildId.length + 1));
+            await editPanel(btnInteraction, interaction, panelData, action);
         },
     });
 }
@@ -556,156 +546,150 @@ async function savePanelEdit(db, key, current, next, message, payload) {
     }
 }
 
-async function handleEditText(buttonInteraction, rootInteraction, panelData, guildId, guild, client) {
-    const channel = guild.channels.cache.get(panelData.channelId);
-    const discordMsg = channel
-        ? await channel.messages.fetch(panelData.messageId).catch(() => null)
-        : null;
-
-    const currentTitle = discordMsg?.embeds?.[0]?.title ?? '';
-    const currentDesc = discordMsg?.embeds?.[0]?.description ?? '';
-
-    const modal = new ModalBuilder()
-        .setCustomId(`rr_edit_text_${buttonInteraction.id}`)
-        .setTitle('Edit Text & Color')
-        .addComponents(
-            new ActionRowBuilder().addComponents(
-                new TextInputBuilder()
-                    .setCustomId('panel_title')
-                    .setLabel('Title')
-                    .setStyle(TextInputStyle.Short)
-                    .setValue(currentTitle)
-                    .setMaxLength(256)
-                    .setMinLength(1)
-                    .setRequired(true),
-            ),
-            new ActionRowBuilder().addComponents(
-                new TextInputBuilder()
-                    .setCustomId('panel_description')
-                    .setLabel('Description')
-                    .setStyle(TextInputStyle.Paragraph)
-                    .setValue(currentDesc)
-                    .setMaxLength(2048)
-                    .setMinLength(1)
-                    .setRequired(true),
-            ),
-            new ActionRowBuilder().addComponents(
-                new TextInputBuilder()
-                    .setCustomId('panel_color')
-                    .setLabel('Hex color (leave blank to inherit)')
-                    .setStyle(TextInputStyle.Short)
-                    .setPlaceholder('#980C30')
-                    .setValue(formatHexColor(panelData.color))
-                    .setMaxLength(7)
-                    .setRequired(false),
-            ),
-        );
-
-    try {
-        await buttonInteraction.showModal(modal);
-    } catch (error) {
-        logger.error('Error showing edit text modal:', error);
-        await replyUserError(buttonInteraction, {
-            type: ErrorTypes.UNKNOWN,
-            message: 'Failed to show the edit panel text modal. Please try again.',
-        }).catch(() => {});
-        return;
-    }
-
-    const submitted = await buttonInteraction
-        .awaitModalSubmit({
-            filter: i => i.customId === `rr_edit_text_${buttonInteraction.id}` && i.user.id === buttonInteraction.user.id,
-            time: 120_000,
-        })
-        .catch(() => null);
-
-    if (!submitted) return;
-
-    const newTitle = submitted.fields.getTextInputValue('panel_title').trim();
-    const newDescription = submitted.fields.getTextInputValue('panel_description').trim();
-    const input = submitted.fields.getTextInputValue('panel_color').trim();
-    const color = input ? parseHexColor(input) : null;
-
-    requireAdmin(submitted);
-    if (input && color === null) return submitted.reply({ content: COLOR_HINT, flags: DASHBOARD_EPHEMERAL });
-    if (!discordMsg || !newTitle || !newDescription) {
-        return submitted.reply({ content: 'An active panel, title and description are required.', flags: DASHBOARD_EPHEMERAL });
-    }
-    await submitted.deferReply({ flags: DASHBOARD_EPHEMERAL });
-    const key = getReactionRoleKey(guildId, panelData.messageId);
-    const refreshedMsg = await Mutex.runExclusive(key, async () => {
-        const current = await getReactionRoleMessage(client, guildId, panelData.messageId);
-        if (!current) return null;
-        const next = { ...current, color };
-        const payload = panelPayload(next, guild, newTitle, newDescription);
-        const edited = await savePanelEdit(client.db, key, current, next, discordMsg, payload);
-        if (edited) Object.assign(panelData, next);
-        return edited;
-    }).catch(error => logger.warn('Could not edit role panel', error));
-    if (!refreshedMsg?.id) return submitted.editReply('Could not update that panel. Please reopen the dashboard.');
-    await submitted.editReply({
-        embeds: [successEmbed('Panel Updated', 'The panel text and color have been updated.')],
-    });
-    await showPanelDashboard(rootInteraction, panelData, refreshedMsg, guildId, guild, client);
+function textRow(id, label, value, max, required = false, style = TextInputStyle.Short) {
+    const input = new TextInputBuilder().setCustomId(id).setLabel(label).setStyle(style)
+        .setRequired(required).setMaxLength(max);
+    if (value) input.setValue(value);
+    return new ActionRowBuilder().addComponents(input);
 }
 
-async function handleRoleEditor(select, root, panelData) {
-    const { guild, guildId, client } = select;
-    const remove = select.values[0] === 'remove_role';
-    const customId = `rr_pair_${select.id}`;
-    await select.showModal(roleEditorModal(customId, panelData, guild, remove));
-    const submitted = await select.awaitModalSubmit({
-        filter: i => i.customId === customId && i.user.id === select.user.id,
-        time: 120_000,
-    }).catch(() => null);
-    if (!submitted) return;
+function editModal(action, id, panel, guild, roleId) {
+    switch (action) {
+        case 'edit_text':
+            return new ModalBuilder().setCustomId(id).setTitle('Edit Text & Color').addComponents(
+                textRow('panel_title', 'Title', panel.title, 256, true),
+                textRow('panel_description', 'Description', panel.description, 2048, true, TextInputStyle.Paragraph),
+                textRow('panel_color', 'Hex color (blank inherits the theme)', formatHexColor(panel.color), 7),
+                textRow('panel_heading', 'Role list heading (blank for default)', panel.heading, 80),
+                textRow('panel_footer', 'Footer (blank for selection instructions)', panel.footer, 400),
+            );
+        case 'menu':
+            return new ModalBuilder().setCustomId(id).setTitle('Menu Settings').addComponents(
+                textRow('placeholder', 'Dropdown prompt (blank for default)', panel.placeholder, 150),
+                textRow('limit', 'Max roles per member (1–25, blank for all)', panel.maxSelections?.toString(), 2),
+            );
+        case 'images':
+            return panelImagesModal(id, panel);
+        case 'role':
+            return roleOptionsModal(id, panel, guild, roleId);
+        case 'add_role':
+        case 'remove_role':
+            return roleEditorModal(id, panel, guild, action === 'remove_role');
+    }
+}
 
-    await submitted.deferReply({ flags: MessageFlags.Ephemeral });
-    const key = getReactionRoleKey(guildId, panelData.messageId);
+async function readPanelEdit(action, submitted, current, message, selectedId) {
+    const { fields, guild, client } = submitted;
+    if (action === 'images') return preparePanelImages(submitted, current, message);
+    if (action === 'pause' || action === 'resume') return { changes: { paused: action === 'pause' } };
+
+    const text = key => fields.getTextInputValue(key)?.trim() || '';
+    if (action === 'edit_text') {
+        const title = text('panel_title');
+        const description = text('panel_description');
+        const color = parseHexColor(text('panel_color'));
+        if (text('panel_color') && color === null) return { error: COLOR_HINT };
+        if (!title || !description) return { error: 'Enter a title and description.' };
+        return { changes: { title, description, color, heading: text('panel_heading'), footer: text('panel_footer') } };
+    }
+    if (action === 'menu') {
+        const limit = text('limit');
+        if (limit && (!/^[1-9]\d?$/.test(limit) || Number(limit) > 25)) {
+            return { error: 'Enter a whole number from 1 to 25 or leave the limit blank for all roles.' };
+        }
+        return { changes: { placeholder: text('placeholder'), maxSelections: limit ? Number(limit) : null } };
+    }
+    if (action === 'remove_role') {
+        const [id] = fields.getStringSelectValues('role_id');
+        if (!current.roles.includes(id)) return { error: 'That role is no longer on this panel.' };
+        const changes = { roles: current.roles.filter(roleId => roleId !== id) };
+        if (!changes.roles.some(roleId => guild.roles.cache.has(roleId))) {
+            return { error: 'Add another active role first or choose Delete Panel.' };
+        }
+        for (const key of ['emojis', 'roleLabels', 'roleDescriptions']) {
+            changes[key] = { ...current[key] };
+            delete changes[key][id];
+        }
+        return { changes, confirmation: 'Role removed from the panel.' };
+    }
+
+    const roleId = action === 'role' ? selectedId : fields.getSelectedRoles('role_id')?.first()?.id;
+    const role = guild.roles.cache.get(roleId);
+    const restriction = await managedRoleRestriction(client, guild, role, { actor: submitted.member, selfService: true });
+    if (restriction) return { error: restriction };
+    if (action === 'role') return readRoleOptions(fields, current, guild, roleId);
+
+    const emoji = resolveRoleEmoji(text('emoji'), guild);
+    if (!emoji) return { error: 'Use one emoji or a :server_emoji: available to Polymath.' };
+    const roles = [...current.roles];
+    if (!roles.includes(roleId)) {
+        if (roles.length >= 25) return { error: 'Remove a role first. This panel has 25 roles.' };
+        roles.push(roleId);
+    }
+    return { changes: { roles, emojis: { ...current.emojis, [roleId]: emoji } },
+        confirmation: `${emoji} <@&${roleId}> saved.` };
+}
+
+async function editPanel(component, root, panel, action) {
+    const { guild, guildId, client } = root;
+    const messageId = panel.messageId;
+    const roleId = component.values?.[0];
+    const id = `rr_${action}_${component.id}`;
+    let submitted = component;
+    if (action !== 'pause' && action !== 'resume') {
+        if (action === 'role' && !panel.roles.includes(roleId)) {
+            return component.reply({ content: 'This role is no longer listed. Reopen the dashboard.', flags: DASHBOARD_EPHEMERAL });
+        }
+        const modal = editModal(action, id, panel, guild, roleId);
+        if (!modal) return;
+        await component.showModal(modal);
+        submitted = await component.awaitModalSubmit({
+            filter: i => i.customId === id && i.user.id === component.user.id,
+            time: 180_000,
+        }).catch(() => null);
+        if (!submitted) return;
+    }
+
+    await submitted.deferReply({ flags: DASHBOARD_EPHEMERAL });
+    const key = getReactionRoleKey(guildId, messageId);
     try {
-        requireAdmin(submitted);
-        await Mutex.runExclusive(key, async () => {
-            const current = await getReactionRoleMessage(client, guildId, panelData.messageId);
-            if (!current) return submitted.editReply('That panel no longer exists.');
-            const next = { ...current, roles: [...current.roles], emojis: { ...current.emojis } };
-            let roleId;
-            if (remove) {
-                [roleId] = submitted.fields.getStringSelectValues('role_id');
-                if (!current.roles.includes(roleId)) return submitted.editReply('That role is no longer on this panel.');
-                if (current.roles.length === 1) return submitted.editReply('Add another role first or choose Delete Panel.');
-                next.roles = current.roles.filter(id => id !== roleId);
-                delete next.emojis[roleId];
-            } else {
-                roleId = submitted.fields.getSelectedRoles('role_id')?.first()?.id;
-                const role = guild.roles.cache.get(roleId);
-                const restriction = await managedRoleRestriction(client, guild, role, { actor: submitted.member, selfService: true });
-                if (restriction) return submitted.editReply(restriction);
-                const emoji = resolveRoleEmoji(submitted.fields.getTextInputValue('emoji'), guild);
-                if (!emoji) return submitted.editReply('Use one emoji or a :server_emoji: available to Polymath.');
-                if (!current.roles.includes(roleId)) {
-                    if (current.roles.length >= 25) return submitted.editReply('Remove a role first. This panel has 25 roles.');
-                    next.roles.push(roleId);
-                }
-                next.emojis[roleId] = emoji;
+        const result = await Mutex.runExclusive(key, async () => {
+            requireAdmin(submitted);
+            const current = await getReactionRoleMessage(client, guildId, messageId);
+            if (!current || current.messageId !== messageId || current.channelId !== panel.channelId) {
+                return { error: 'This panel has changed. Please reopen the dashboard.' };
             }
-
             const message = await fetchPanelDiscordMessage(guild, current);
-            const embed = message?.embeds[0];
-            if (!embed) return submitted.editReply('I could not read this panel. Check the channel or repost it.');
-            if (!next.roles.some(id => guild.roles.cache.has(id))) {
-                return submitted.editReply('Add another active role first or choose Delete Panel.');
-            }
-            const payload = panelPayload(next, guild, embed.title, embed.description);
+            const embed = message?.embeds?.[0];
+            if (!embed) return { error: 'Could not read the panel. Check the channel or repost it.' };
+            const update = await readPanelEdit(action, submitted, current, message, roleId);
+            if (update.error) return update;
+            const next = { ...current, title: current.title ?? embed.title,
+                description: current.description ?? embed.description, ...update.changes };
+            if (!next.roles.some(id => guild.roles.cache.has(id))) return { error: 'Add an active role first.' };
+
+            const payload = panelPayload(next, guild, next.title, next.description, message, update.files);
+            if (update.files) Object.assign(payload, { files: update.files, attachments: update.attachments });
+            requireAdmin(submitted);
             const edited = await savePanelEdit(client.db, key, current, next, message, payload);
-            if (!edited) return submitted.editReply('Unable to save the panel. Please try again.');
-            Object.assign(panelData, next);
-            const result = remove ? 'Role removed from the panel.' : `${next.emojis[roleId]} <@&${roleId}> saved.`;
-            await submitted.editReply({ content: result, allowedMentions: { parse: [] } });
-            await showPanelDashboard(root, panelData, edited, guildId, guild, client, { exists: true, message: edited });
+            if (!edited) return { error: 'Could not save the panel. Please try again.' };
+            Object.assign(panel, next);
+            return { edited, confirmation: update.confirmation };
         });
+        if (result.error) return submitted.editReply(result.error);
+        const confirmation = {
+            pause: 'Role selection paused. Current members keep their roles.',
+            resume: 'Role selection resumed.',
+            menu: 'Menu settings saved. Limits apply the next time a member makes a selection.',
+            images: 'Panel images updated.',
+            role: 'Role options updated on the panel.',
+            edit_text: 'Panel text and color updated.',
+        };
+        await submitted.editReply({ content: result.confirmation || confirmation[action], allowedMentions: { parse: [] } });
+        await showPanelDashboard(root, panel, result.edited, guildId, guild, client, { exists: true, message: result.edited });
     } catch (error) {
-        logger.warn('Could not update reaction role panel', error);
-        await submitted.editReply(error.userMessage || 'Could not update the panel. Check channel permissions and reopen the dashboard.');
+        logger.warn('Could not update reaction role panel', { code: error.code, messageId });
+        await submitted.editReply(error.userMessage || 'Could not update this panel. Check the channel permissions and try again.');
     }
 }
 

@@ -69,7 +69,7 @@ export async function startDashboardSession({
     if (selectMenuId && onSelect) {
         const selectCollector = interaction.channel.createMessageComponentCollector({
             componentType: ComponentType.StringSelect,
-            filter: (i) => belongsToDashboard(i) && i.customId === selectMenuId,
+            filter: (i) => belongsToDashboard(i) && matchesCustomId(i.customId, selectMenuId),
             time: timeoutMs,
         });
 

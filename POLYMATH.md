@@ -78,7 +78,14 @@ An administrator can run `/reactroles setup` with a channel, title, description,
 
 To color just one panel, supply the optional `color` field during setup. For an existing post, open `/reactroles dashboard`, select the panel and choose **Edit Text & Color**. Enter a hex color or leave it blank to inherit the current theme. Submitting the form updates that post immediately.
 
-Open `/reactroles dashboard`, select a panel and choose **Add or edit role**. Pick an existing role to change its emoji or a different role to add it. **Remove Role** removes that option from the panel. Each server can have five panels with up to 25 roles each. The panel uses a dropdown. Members select all roles they want to keep from that panel or clear the menu to remove them.
+Open `/reactroles dashboard` as an administrator and select an existing panel. Each server can have five panels with up to 25 roles each. Saving changes updates the original post in place.
+
+- Pick a role in the first dropdown to edit its emoji, label, description and position. Position 1 goes first. Each role’s emoji appears in the public list, the dropdown and the member’s private confirmation. Leave the label blank to follow the Discord role name.
+- Use **Add or remove a role** to change which roles the panel offers. Removing an option leaves existing memberships intact.
+- **Edit Text & Color** also controls the role list heading and footer. A blank footer restores the automatic selection instructions.
+- **Set Images** accepts uploads and URLs for a large image and thumbnail. Uploaded files stay with the post across edits. If the post is deleted, upload those files again after reposting.
+- **Menu Settings** changes the dropdown prompt and the maximum number of choices. Enter 1 for single selection, 2–25 for a limit, or leave the limit blank to allow all. Members select every role they want to keep, or clear the menu to remove their selections. A new limit applies when members next use the panel.
+- **Pause** disables the menu without changing anyone’s roles. **Resume** reopens it.
 
 ### Music
 

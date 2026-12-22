@@ -5,6 +5,98 @@ import { handleInteractionError, createError, ErrorTypes } from '../../utils/err
 import { getColor } from '../../config/bot.js';
 import { logEvent, EVENT_TYPES } from '../../services/loggingService.js';
 import { getReactionRoleMessage, roleAccessCheck } from '../../services/reactionRoleService.js';
+import { panelEmoji } from '../../services/reactionRolePanel.js';
+import { getReactionRoleKey } from '../../utils/database/keys.js';
+import { Mutex } from '../../utils/mutex.js';
+
+function selectionError(interaction, panel) {
+    const { guild, values, component } = interaction;
+    const changed = 'This panel has changed. Please make your selection again.';
+    if (!panel) return 'This reaction role message is no longer active.';
+    if (panel.paused) return 'This role panel is paused. Your roles have not changed.';
+    if (guild.id !== interaction.guildId || panel.channelId !== interaction.channelId ||
+        (panel.guildId != null && panel.guildId !== interaction.guildId) ||
+        (panel.messageId != null && panel.messageId !== interaction.message.id) ||
+        !Array.isArray(panel.roles) || !panel.roles.length || panel.roles.length > 25 ||
+        new Set(panel.roles).size !== panel.roles.length) return changed;
+
+    const limit = panel.maxSelections ?? panel.roles.length;
+    if (!Number.isInteger(limit) || limit < 1 || limit > 25) return changed;
+    const visible = panel.roles.filter(id => guild.roles.cache.has(id));
+    if (!Array.isArray(values) || new Set(values).size !== values.length ||
+        values.some(id => !visible.includes(id))) return changed;
+    if (values.length > limit) return `Choose at most ${limit} role${limit === 1 ? '' : 's'} on this panel.`;
+
+    // A submission from an older menu must not remove a role the member never saw.
+    if (interaction.message.components && !component) return changed;
+    if (component && (component.disabled || (component.maxValues ?? 1) !== Math.min(visible.length, limit) ||
+        component.options?.length !== visible.length ||
+        visible.some(id => !component.options.some(option => option.value === id)))) return changed;
+    return null;
+}
+
+async function applySelection(interaction, client) {
+    const { guild, guildId, message, user, values } = interaction;
+    const panel = await getReactionRoleMessage(client, guildId, message.id);
+    const error = selectionError(interaction, panel);
+    if (error) return { error };
+
+    const me = guild.members.me ?? await guild.members.fetchMe().catch(() => null);
+    if (!me?.permissions.has('ManageRoles')) {
+        throw createError(
+            'Unable to verify ManageRoles permission',
+            ErrorTypes.PERMISSION,
+            me ? 'I do not have permission to manage roles in this server.' : 'I could not verify my server permissions. Please try again.',
+            { guildId }
+        );
+    }
+
+    // Two rapid submissions can carry the same member snapshot. Fetch after acquiring the lock.
+    const member = panel.maxSelections == null
+        ? interaction.member
+        : await guild.members.fetch({ user: user.id, force: true }).catch(() => null);
+    if (!member || member.id !== user.id) return { error: 'I could not verify your current roles. Please try again.' };
+
+    const checkRole = await roleAccessCheck(client, guild, { selfService: true });
+    const held = panel.roles.filter(id => member.roles.cache.has(id));
+    const removals = held.filter(id => !values.includes(id));
+    const additions = values.filter(id => !held.includes(id));
+    const addedRoles = [];
+    const removedRoles = [];
+    const skippedRoles = [];
+    let occupied = held.length;
+
+    // Do not drop a member's current choice to switch to an unavailable role.
+    if (panel.maxSelections != null && additions.some(id => checkRole(guild.roles.cache.get(id)))) {
+        return { error: 'A selected role is no longer available. Your roles have not changed.' };
+    }
+
+    // Only a successful removal frees a slot. Discord's role methods return clones,
+    // so the cached member may not reflect a successful write until a later event.
+    for (const id of [...removals, ...additions]) {
+        const adding = values.includes(id);
+        const role = guild.roles.cache.get(id);
+        if (checkRole(role) || (adding && panel.maxSelections != null && occupied >= panel.maxSelections)) {
+            skippedRoles.push(id);
+            continue;
+        }
+        try {
+            if (adding) {
+                occupied++;
+                await member.roles.add(role);
+                addedRoles.push(role);
+            } else {
+                await member.roles.remove(role);
+                occupied--;
+                removedRoles.push(role);
+            }
+        } catch (roleError) {
+            logger.error(`Could not change role ${id} for ${member.id}`, roleError);
+            skippedRoles.push(id);
+        }
+    }
+    return { panel, member, addedRoles, removedRoles, skippedRoles };
+}
 
 export async function handleReactionRolesSelectMenu(interaction, client) {
     try {
@@ -22,83 +114,22 @@ export async function handleReactionRolesSelectMenu(interaction, client) {
 
         logger.debug(`Reaction role select menu interaction by ${interaction.user.tag} on message ${interaction.message.id}`);
 
-        const reactionRoleData = await getReactionRoleMessage(client, interaction.guildId, interaction.message.id);
+        const key = getReactionRoleKey(interaction.guildId, interaction.message.id);
+        // Serialize against other selections and dashboard edits. Never hold the lock during logging.
+        const result = await Mutex.runExclusive(key, () => applySelection(interaction, client));
+        if (result.error) return await interaction.editReply(result.error);
 
-        if (!reactionRoleData) {
-            logger.warn(`Reaction role data not found for message ${interaction.message.id} in guild ${interaction.guildId}`);
-            return interaction.editReply({
-                embeds: [
-                    new EmbedBuilder()
-                        .setDescription('❌ This reaction role message is no longer active.')
-                        .setColor(getColor('error'))
-                ]
-            });
-        }
-
-        const member = interaction.member;
-        const selectedRoleIds = interaction.values;
-
-        const me = interaction.guild.members.me ?? await interaction.guild.members.fetchMe().catch(() => null);
-
-        if (!me) {
-            throw createError(
-                'Unable to fetch bot member for permission validation',
-                ErrorTypes.PERMISSION,
-                'I could not verify my server permissions. Please try again.',
-                { guildId: interaction.guildId }
-            );
-        }
-
-        if (!me.permissions.has('ManageRoles')) {
-            throw createError(
-                'Bot missing ManageRoles permission',
-                ErrorTypes.PERMISSION,
-                'I do not have permission to manage roles in this server.',
-                { guildId: interaction.guildId }
-            );
-        }
-
-        const availableRoleIds = reactionRoleData.roles;
-        if (reactionRoleData.channelId !== interaction.channelId ||
-            selectedRoleIds.some(id => !availableRoleIds.includes(id))) {
-            return interaction.editReply('This panel has changed. Please make your selection again.');
-        }
-        const addedRoles = [];
-        const removedRoles = [];
-        const skippedRoles = [];
-        const checkRole = await roleAccessCheck(client, interaction.guild, { selfService: true });
-
-        for (const roleId of availableRoleIds) {
-            const selected = selectedRoleIds.includes(roleId);
-            if (selected === member.roles.cache.has(roleId)) continue;
-            const role = interaction.guild.roles.cache.get(roleId);
-            // Roles may have gained privileges since this panel was created.
-            if (checkRole(role)) {
-                skippedRoles.push(roleId);
-                continue;
-            }
-            try {
-                if (selected) {
-                    await member.roles.add(role);
-                    addedRoles.push(role.name);
-                } else {
-                    await member.roles.remove(role);
-                    removedRoles.push(role.name);
-                }
-            } catch (roleError) {
-                logger.error(`Could not change role ${roleId} for ${member.id}`, roleError);
-                skippedRoles.push(roleId);
-            }
-        }
+        const { panel, member, addedRoles, removedRoles, skippedRoles } = result;
+        const roleDisplay = role => `${panelEmoji(panel, interaction.guild, role.id)} <@&${role.id}>`;
 
         let description = '🦇 **Your roles**\n\n';
 
         if (addedRoles.length > 0) {
-            description += `✅ **Added:** ${addedRoles.map(name => `**${name}**`).join(', ')}\n`;
+            description += `✅ **Added:** ${addedRoles.map(roleDisplay).join(', ')}\n`;
         }
 
         if (removedRoles.length > 0) {
-            description += `❌ **Removed:** ${removedRoles.map(name => `**${name}**`).join(', ')}\n`;
+            description += `❌ **Removed:** ${removedRoles.map(roleDisplay).join(', ')}\n`;
         }
 
         if (addedRoles.length === 0 && removedRoles.length === 0) {
@@ -106,7 +137,7 @@ export async function handleReactionRolesSelectMenu(interaction, client) {
         }
 
         if (skippedRoles.length > 0) {
-            description += `\n⚠️ **Skipped:** ${skippedRoles.length} role${skippedRoles.length !== 1 ? 's' : ''} (permission issues)`;
+            description += `\n⚠️ **Skipped:** ${skippedRoles.length} role${skippedRoles.length !== 1 ? 's' : ''} (permissions, update failure or panel limit)`;
         }
 
         const responseEmbed = new EmbedBuilder()
@@ -134,12 +165,12 @@ export async function handleReactionRolesSelectMenu(interaction, client) {
                             },
                             ...(addedRoles.length > 0 ? [{
                                 name: '✅ Roles Added',
-                                value: addedRoles.join(', ').slice(0, 1024),
+                                value: addedRoles.map(role => role.name).join(', ').slice(0, 1024),
                                 inline: false
                             }] : []),
                             ...(removedRoles.length > 0 ? [{
                                 name: '❌ Roles Removed',
-                                value: removedRoles.join(', ').slice(0, 1024),
+                                value: removedRoles.map(role => role.name).join(', ').slice(0, 1024),
                                 inline: false
                             }] : [])
                         ]
