@@ -24,7 +24,7 @@ export const botConfig = {
     activities: [
       {
         name: "RELL SEAS WE NEED YOU", // required by Discord API, not shown in the client
-        state: "stalking",     // this is what people actually see
+        state: "RELL SEAS WE NEED YOU",     // this is what people actually see
         type: 4,               // Custom
       },
     ],
