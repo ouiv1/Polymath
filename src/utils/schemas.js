@@ -51,6 +51,10 @@ const VerificationConfigSchema = z
     channelId: z.string().nullable().optional(),
     messageId: z.string().nullable().optional(),
     roleId: z.string().optional(),
+    memberAccess: z.object({
+      roleId: z.string(),
+      channelIds: z.array(z.string())
+    }).optional(),
     message: z.string().optional(),
     buttonText: z.string().default('Verify'),
     autoVerify: AutoVerifyConfigSchema

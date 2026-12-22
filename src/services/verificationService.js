@@ -70,16 +70,6 @@ export async function verifyUser(client, guildId, userId, options = {}) {
         await validateVerificationSetup(guild, guildConfig.verification);
 
         const verifiedRole = guild.roles.cache.get(guildConfig.verification.roleId);
-        const canAssignRole = await validateBotCanAssignRole(guild, verifiedRole.id, client);
-        if (!canAssignRole) {
-            throw createError(
-                'Bot cannot assign verified role',
-                ErrorTypes.PERMISSION,
-                "I can't assign the verified role. Please check the role policy, Manage Roles permission and role hierarchy.",
-                { guildId, roleId: verifiedRole.id }
-            );
-        }
-
         if (member.roles.cache.has(verifiedRole.id)) {
             return {
                 status: 'already_verified',
@@ -89,6 +79,7 @@ export async function verifyUser(client, guildId, userId, options = {}) {
             };
         }
 
+        await requireVerificationRole(client, guild, verifiedRole, 'assign');
         await checkVerificationCooldown(userId, guildId, defaultCooldownMs);
         await trackVerificationAttempt(userId, guildId, defaultMaxAttempts, defaultAttemptWindowMs);
 
@@ -337,16 +328,6 @@ export async function removeVerification(client, guildId, userId, options = {}) 
             );
         }
 
-        const canAssignRole = await validateBotCanAssignRole(guild, verifiedRole.id, client);
-        if (!canAssignRole) {
-            throw createError(
-                'Bot cannot manage verified role',
-                ErrorTypes.PERMISSION,
-                "I can't remove the verified role right now. Please check the role policy, Manage Roles permission and role hierarchy.",
-                { guildId, roleId: verifiedRole.id }
-            );
-        }
-
         if (!member.roles.cache.has(verifiedRole.id)) {
             return {
                 status: 'not_verified',
@@ -354,6 +335,7 @@ export async function removeVerification(client, guildId, userId, options = {}) 
             };
         }
 
+        await requireVerificationRole(client, guild, verifiedRole, 'remove');
         await member.roles.remove(
             verifiedRole.id, 
             `Verification removed by ${moderatorId || 'system'}: ${reason}`
@@ -447,11 +429,26 @@ export async function validateVerificationSetup(guild, verificationConfig) {
     return true;
 }
 
+async function verificationRoleRestriction(client, guild, role, manualVerification = false) {
+    const denied = await managedRoleRestriction(client, guild, role, { selfService: true, manualVerification });
+    if (denied) logger.warn(`Verification role unavailable. ${denied}`, { guildId: guild.id, roleId: role?.id });
+    return denied;
+}
+
+async function requireVerificationRole(client, guild, role, action) {
+    const denied = await verificationRoleRestriction(client, guild, role, true);
+    if (denied) {
+        throw createError(
+            `Bot cannot ${action} verified role`,
+            ErrorTypes.PERMISSION,
+            `I can't ${action} the verified role. ${denied}`,
+            { guildId: guild.id, roleId: role.id }
+        );
+    }
+}
+
 export async function validateBotCanAssignRole(guild, roleId, client = guild.client) {
-    const role = guild.roles.cache.get(roleId);
-    const denied = await managedRoleRestriction(client, guild, role, { selfService: true });
-    if (denied) logger.warn('Verification role unavailable', { guildId: guild.id, roleId, denied });
-    return !denied;
+    return !await verificationRoleRestriction(client, guild, guild.roles.cache.get(roleId));
 }
 
 function evaluateAutoVerifyCriteria(member, autoVerifyConfig) {

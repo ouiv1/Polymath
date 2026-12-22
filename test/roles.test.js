@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Collection, PermissionsBitField } from 'discord.js';
 import { MemoryStorage } from '../src/utils/memoryStorage.js';
-import { getReactionRoleKey } from '../src/utils/database/keys.js';
+import { getGuildConfigKey, getReactionRoleKey } from '../src/utils/database/keys.js';
 
 process.env.NODE_ENV = 'test';
 process.env.DISCORD_TOKEN = 'offline-test';
@@ -218,6 +218,174 @@ test('configured and designated roles are protected from staff give and take', a
     } finally {
         delete process.env.PROTECTED_ROLE_IDS;
     }
+});
+
+test('verification reports the specific role restriction before making any changes', async () => {
+    const { verifyUser, removeVerification } = await import('../src/services/verificationService.js');
+    const { setGuildConfig } = await import('../src/services/config/guildConfig.js');
+    const { guild, client, target, roles: [role] } = fixture();
+    guild.members.fetch = async () => target;
+    await setGuildConfig(client, guild.id, { verification: { enabled: true, roleId: role.id } });
+    let changes = 0;
+    target.roles.add = target.roles.remove = async () => { changes++; };
+    const verify = () => verifyUser(client, guild.id, target.id, { source: 'button_click' });
+    guild.members.me.permissions.remove('ManageRoles');
+    await assert.rejects(verify(), error => /Manage Roles permission/.test(error.userMessage));
+    guild.members.me.permissions.add('ManageRoles');
+    role.position = 10;
+    await assert.rejects(verify(), error => /highest role above/.test(error.userMessage));
+    role.position = 1;
+    client.db.getGuildRoleConfig = async () => ({ adminRole: role.id });
+    await assert.rejects(verify(), error => /protected/.test(error.userMessage));
+    target.roles.cache.set(role.id, role);
+    assert.equal((await verify()).status, 'already_verified');
+    await assert.rejects(removeVerification(client, guild.id, target.id), error => /protected/.test(error.userMessage));
+    assert.equal(changes, 0);
+});
+
+async function memberAccessFixture() {
+    const { setGuildConfig } = await import('../src/services/config/guildConfig.js');
+    const { guild, client, target, roles: [role, other] } = fixture();
+    const memberAccess = { roleId: role.id, channelIds: [channelId] };
+    const verification = { enabled: true, roleId: role.id, memberAccess };
+    await setGuildConfig(client, guild.id, { verification });
+    client.db.getGuildRoleConfig = id => client.db.get(getGuildConfigKey(id));
+    guild.channels.cache.set(channelId, {
+        id: channelId,
+        permissionsFor: item => new PermissionsBitField(item === role ? ['ViewChannel'] : []),
+    });
+    guild.members.fetch = async () => target;
+    const changes = [];
+    target.roles.add = async id => { changes.push(['add', id]); target.roles.cache.set(id, guild.roles.cache.get(id)); };
+    target.roles.remove = async id => { changes.push(['remove', id]); target.roles.cache.delete(id); };
+    return { guild, client, target, role, other, verification, changes };
+}
+
+test('manual verification grants and removes the approved member access role', async t => {
+    const { db, pgDb } = await import('../src/utils/database.js');
+    t.mock.method(db, 'initialize', async () => {});
+    t.mock.method(db, 'isAvailable', () => true);
+    t.mock.method(pgDb, 'insertVerificationAudit', async () => true);
+    const { verifyUser, removeVerification } = await import('../src/services/verificationService.js');
+    const { guild, client, target, role, changes } = await memberAccessFixture();
+    target.id = target.user.id = '100000000000000005';
+    assert.equal((await verifyUser(client, guild.id, target.id, { source: 'button_click' })).status, 'verified');
+    assert.equal((await removeVerification(client, guild.id, target.id)).status, 'removed');
+    assert.deepEqual(changes, [['add', role.id], ['remove', role.id]]);
+});
+
+test('setup and dashboard review member access privately and keep the existing panel', async () => {
+    const { default: command } = await import('../src/commands/Verification/verification.js');
+    const { getGuildConfig, setGuildConfig } = await import('../src/services/config/guildConfig.js');
+    const { guild, client, actor, roles: [role] } = fixture();
+    actor.permissions.add('Administrator');
+    role.members = new Collection();
+    const collectors = [];
+    let posts = 0;
+    const channel = {
+        id: messageId,
+        permissionsFor: () => new PermissionsBitField(['ViewChannel', 'SendMessages', 'EmbedLinks']),
+        send: async () => { posts++; return { id: emojiId }; },
+        messages: { fetch: async () => ({ components: [{ type: 2, custom_id: 'verify_user' }] }) },
+        createMessageComponentCollector() {
+            return { on: (event, fn) => { if (event === 'collect') collectors.push(fn); } };
+        },
+    };
+    guild.channels.fetch = async () => channel;
+    guild.channels.cache.set(channel.id, channel);
+    guild.channels.cache.set(channelId, {
+        id: channelId, permissionsFor: item => new PermissionsBitField(item === role ? ['ViewChannel'] : []),
+    });
+    let reviews = 0;
+    const base = {
+        id: 'setup', guild, guildId: guild.id, channel, member: actor, memberPermissions: actor.permissions,
+        user: actor.user, client, deferred: true, isChatInputCommand: () => true,
+        deferUpdate: async () => {}, fetchReply: async () => ({ id: 'dashboard' }),
+        editReply: async payload => {
+            if (!payload.content?.includes('/verify')) return;
+            reviews++;
+            assert.equal(payload.embeds[0].description, `<#${channelId}>`);
+            const customId = payload.components[0].toJSON().components[0].custom_id;
+            return { awaitMessageComponent: async ({ filter }) => {
+                assert.equal(filter({ user: { id: 'other' }, customId }), false);
+                assert.equal(filter({ user: actor.user, customId }), true);
+                return { ...base, customId, update: async () => {} };
+            } };
+        },
+    };
+    const setup = { getSubcommand: () => 'setup', getChannel: () => channel, getRole: () => role, getString: () => null };
+    await command.execute({ ...base, options: setup }, {}, client);
+    const config = await getGuildConfig(client, guild.id);
+    const expected = { roleId: role.id, channelIds: [channelId] };
+    assert.deepEqual(config.verification.memberAccess, expected);
+    delete config.verification.memberAccess;
+    await setGuildConfig(client, guild.id, config);
+    await command.execute({ ...base, options: { getSubcommand: () => 'dashboard' } }, {}, client);
+    await collectors[0]({ ...base, values: ['role'], followUp: async () => channel });
+    await collectors[2]({ ...base, roles: new Collection([[role.id, role]]) });
+    assert.deepEqual((await getGuildConfig(client, guild.id)).verification.memberAccess, expected);
+    assert.equal(posts, 1);
+    assert.equal(reviews, 2);
+});
+
+test('private role approval requires a current administrator and fails closed on cancellation or a lock', async () => {
+    const { reviewVerificationRole } = await import('../src/commands/Verification/modules/verificationAccess.js');
+    const { guild, client, actor, roles: [role] } = fixture();
+    guild.channels.cache.set(channelId, {
+        id: channelId, permissionsFor: item => new PermissionsBitField(item === role ? ['ViewChannel'] : []),
+    });
+    const interaction = { guild, member: actor, memberPermissions: actor.permissions, user: actor.user };
+    const review = () => reviewVerificationRole(interaction, client, role);
+    assert.match((await review()).denied, /administrator/);
+    actor.permissions.add('Administrator');
+    const button = { ...interaction, customId: 'verif_cancel_access', update: async () => {} };
+    interaction.editReply = async () => ({ awaitMessageComponent: async () => button });
+    assert.deepEqual(await review(), { cancelled: true });
+    button.customId = 'verif_approve_access';
+    button.memberPermissions = new PermissionsBitField(['ManageGuild']);
+    assert.match((await review()).denied, /Administrator/);
+    button.memberPermissions = actor.permissions;
+    button.update = async () => { client.isSecurityLocked = () => true; };
+    assert.match((await review()).denied, /lock/);
+});
+
+test('manual verification rechecks approval, channel access and role safety on every request', async () => {
+    const { verifyUser } = await import('../src/services/verificationService.js');
+    const { guild, client, target, role, other, verification, changes } = await memberAccessFixture();
+    const verify = () => verifyUser(client, guild.id, target.id, { source: 'command_self' });
+    const needsApproval = error => error.type === 'permission' && /verification dashboard/.test(error.userMessage);
+    // The strict policy read must win over a previously saved approval.
+    client.db.getGuildRoleConfig = async () => ({ verification: { enabled: true, roleId: role.id } });
+    await assert.rejects(verify(), needsApproval);
+    client.db.getGuildRoleConfig = async () => ({
+        verification: { ...verification, memberAccess: { roleId: other.id, channelIds: [channelId] } },
+    });
+    await assert.rejects(verify(), needsApproval);
+    client.db.getGuildRoleConfig = async () => ({ verification: { ...verification, roleId: other.id } });
+    await assert.rejects(verify(), needsApproval);
+    client.db.getGuildRoleConfig = async () => ({ verification });
+    const newId = '100000000000000006';
+    guild.channels.cache.set(newId, { ...guild.channels.cache.get(channelId), id: newId });
+    await assert.rejects(verify(), needsApproval);
+    guild.channels.cache.delete(newId);
+    role.permissions.add('ManageRoles');
+    await assert.rejects(verify(), error => /sensitive/.test(error.userMessage));
+    role.permissions.remove('ManageRoles');
+    client.db.getGuildRoleConfig = async () => ({ verification, modRole: role.id });
+    await assert.rejects(verify(), error => /protected/.test(error.userMessage));
+    assert.deepEqual(changes, []);
+});
+
+test('manual member access approval does not allow auto-verification or reaction role menus', async () => {
+    const { autoVerifyOnJoin } = await import('../src/services/verificationService.js');
+    const { guild, client, target, role, verification, changes } = await memberAccessFixture();
+    const result = await autoVerifyOnJoin(client, guild, target, {
+        ...verification, autoVerify: { enabled: true, roleId: role.id, criteria: 'none' },
+    });
+    assert.equal(result.reason, 'bot_cannot_assign_role');
+    await assert.rejects(createReactionRoleMessage(client, guild.id, channelId, messageId, [role.id]),
+        error => /private channels/.test(error.userMessage));
+    assert.deepEqual(changes, []);
 });
 
 test('a private channel role cannot be self-assigned or configured for automatic verification', async () => {

@@ -62,45 +62,63 @@ function validateRoleId(roleId) {
     }
 }
 
-export function hasDangerousPermissions(role) {
-    if (!role?.permissions || role.permissions.any(DANGEROUS_PERMISSIONS)) return true;
+function sensitivePermissionReason(role) {
+    if (!role?.permissions) return 'Polymath could not check this role’s permissions.';
+    const name = permissions => DANGEROUS_PERMISSIONS.find(flag => permissions.has(flag))
+        ?.replace(/([a-z])([A-Z])/g, '$1 $2');
+    const permission = name(role.permissions);
+    if (permission) return `This role has sensitive permissions including **${permission}**.`;
     for (const channel of role.guild.channels.cache.values()) {
-        if (channel.permissionOverwrites?.cache.get(role.id)?.allow.any(DANGEROUS_PERMISSIONS)) return true;
+        const allow = channel.permissionOverwrites?.cache.get(role.id)?.allow;
+        const override = allow && name(allow);
+        if (override) return `A channel gives this role sensitive permissions including **${override}**.`;
     }
-    return false;
+    return null;
+}
+
+export function hasDangerousPermissions(role) {
+    return Boolean(sensitivePermissionReason(role));
 }
 
 export function roleRestriction(guild, role, actor = null) {
     if (!role || role.guild.id !== guild.id) return 'Choose a role in this server.';
     if (role.id === guild.id || role.managed) return 'Choose a regular role, excluding @everyone and managed roles.';
     const bot = guild.members.me;
-    if (!bot?.permissions.has('ManageRoles') || bot.roles.highest.comparePositionTo(role) <= 0) {
-        return 'Polymath needs Manage Roles and a role above the selected role.';
+    if (!bot?.permissions.has('ManageRoles')) {
+        return 'Polymath needs the Manage Roles permission in Server Settings → Roles.';
+    }
+    if (bot.roles.highest.comparePositionTo(role) <= 0) {
+        return 'Move Polymath’s highest role above the selected role in Server Settings → Roles.';
     }
     if (actor && actor.id !== guild.ownerId && actor.roles.highest.comparePositionTo(role) <= 0) {
         return 'Choose a role below your highest role.';
     }
-    if (hasDangerousPermissions(role)) return 'This role has sensitive permissions.';
-    return null;
+    return sensitivePermissionReason(role);
 }
 
-function opensPrivateChannel(guild, role) {
+// null means the view permissions could not be checked. Never approve that case.
+export function privateChannelIds(guild, role) {
     const everyone = guild.roles.everyone;
-    if (!everyone || !guild.channels?.cache) return true;
+    if (!everyone || !guild.channels?.cache) return null;
+    const ids = [];
     for (const channel of guild.channels.cache.values()) {
         if (channel.isThread?.()) continue; // Parent channel carries the role overwrites.
         const publicView = channel.permissionsFor?.(everyone);
-        if (!publicView) return true;
+        if (!publicView) return null;
         if (publicView.has('ViewChannel')) continue;
         const roleView = channel.permissionsFor(role);
-        if (!roleView || roleView.has('ViewChannel')) return true;
+        if (!roleView) return null;
+        if (roleView.has('ViewChannel')) {
+            if (!channel.id) return null;
+            ids.push(channel.id);
+        }
     }
-    return false;
+    return ids;
 }
 
 // One strict config read per panel interaction. Ordinary config reads may return
 // defaults during a storage outage, which cannot authorize a role change.
-export async function roleAccessCheck(client, guild, { actor = null, selfService = false } = {}) {
+export async function roleAccessCheck(client, guild, { actor = null, selfService = false, manualVerification = false } = {}) {
     const unavailable = 'Role settings are unavailable. Try again when the database is connected.';
     const locked = 'Role changes are paused by the server security lock.';
     if (!guild || client?.isSecurityLocked?.(guild.id)) return () => locked;
@@ -117,8 +135,18 @@ export async function roleAccessCheck(client, guild, { actor = null, selfService
             if (protectedIds.includes(role?.id)) return 'This role is protected by server policy.';
             const restriction = roleRestriction(guild, role, actor);
             if (restriction) return restriction;
-            if (selfService && opensPrivateChannel(guild, role)) {
-                return 'Choose a public role that does not grant access to private channels.';
+            if (selfService || manualVerification) {
+                const channels = privateChannelIds(guild, role);
+                if (!channels) return 'Polymath could not check access to private channels. Try again later.';
+                if (!channels.length) return null;
+                if (!manualVerification) return 'Choose a public role that does not grant access to private channels.';
+
+                const verification = config.verification;
+                const approved = verification?.memberAccess;
+                if (verification?.enabled !== true || verification.roleId !== role.id || approved?.roleId !== role.id ||
+                    !Array.isArray(approved.channelIds) || !channels.every(id => approved.channelIds.includes(id))) {
+                    return 'This role opens private channels. An administrator must review it in `/verification dashboard` → Change Verified Role.';
+                }
             }
             return null;
         };

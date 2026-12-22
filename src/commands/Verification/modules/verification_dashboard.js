@@ -1,5 +1,4 @@
-import { mayEditVerification } from './verificationAccess.js';
-import { managedRoleRestriction } from '../../../services/reactionRoleService.js';
+import { mayEditVerification, reviewVerificationRole } from './verificationAccess.js';
 import { botConfig, getColor } from '../../../config/bot.js';
 import {
     ActionRowBuilder,
@@ -507,7 +506,7 @@ async function handleRole(selectInteraction, rootInteraction, cfg, guildId, clie
         .setPlaceholder('Select a role...')
         .setMaxValues(1);
 
-    await selectInteraction.followUp({
+    const rolePrompt = await selectInteraction.followUp({
         embeds: [
             new EmbedBuilder()
                 .setTitle('Change Verified Role')
@@ -520,7 +519,7 @@ async function handleRole(selectInteraction, rootInteraction, cfg, guildId, clie
         flags: MessageFlags.Ephemeral,
     });
 
-    const roleCollector = rootInteraction.channel.createMessageComponentCollector({
+    const roleCollector = rolePrompt.createMessageComponentCollector({
         componentType: ComponentType.RoleSelect,
         filter: i =>
             i.user.id === selectInteraction.user.id && i.customId === 'verif_cfg_role',
@@ -532,19 +531,19 @@ async function handleRole(selectInteraction, rootInteraction, cfg, guildId, clie
         if (!await mayEditVerification(roleInteraction)) return;
         await roleInteraction.deferUpdate();
         const role = roleInteraction.roles.first();
-        const denied = await managedRoleRestriction(client, rootInteraction.guild, role, {
-            actor: roleInteraction.member, selfService: true,
-        });
-        if (denied) return replyUserError(roleInteraction, { type: ErrorTypes.PERMISSION, message: denied });
+        const { denied, cancelled, memberAccess } = await reviewVerificationRole(roleInteraction, client, role);
+        if (cancelled) return;
+        if (denied) return roleInteraction.editReply({ content: denied, embeds: [], components: [] });
 
-        cfg.roleId = role.id;
         const latestConfig = await getGuildConfig(client, guildId);
-        latestConfig.verification = cfg;
+        latestConfig.verification = { ...latestConfig.verification, roleId: role.id, memberAccess };
         await setGuildConfig(client, guildId, latestConfig);
+        Object.assign(cfg, latestConfig.verification);
 
-        await roleInteraction.followUp({
+        await roleInteraction.editReply({
+            content: null,
+            components: [],
             embeds: [successEmbed('Role Updated', `Verified role set to ${role}.`)],
-            flags: MessageFlags.Ephemeral,
         });
 
         await refreshDashboard(rootInteraction, cfg, guildId, client);

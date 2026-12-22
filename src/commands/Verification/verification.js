@@ -1,4 +1,4 @@
-import { managedRoleRestriction } from '../../services/reactionRoleService.js';
+import { reviewVerificationRole } from './modules/verificationAccess.js';
 import { botConfig, getColor } from '../../config/bot.js';
 import { SlashCommandBuilder, PermissionFlagsBits, ChannelType, ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags } from 'discord.js';
 import { createEmbed, infoEmbed, successEmbed } from '../../utils/embeds.js';
@@ -132,7 +132,9 @@ async function handleSetup(interaction, guild, client) {
         );
     }
 
-    const denied = await managedRoleRestriction(client, guild, verifiedRole, { actor: interaction.member, selfService: true });
+    if (!await InteractionHelper.safeDefer(interaction, { flags: MessageFlags.Ephemeral })) return;
+    const { denied, cancelled, memberAccess } = await reviewVerificationRole(interaction, client, verifiedRole);
+    if (cancelled) return;
     if (denied) throw createError('Invalid verification role', ErrorTypes.PERMISSION, denied);
 
     const guildConfig = await getGuildConfig(client, guild.id);
@@ -154,8 +156,6 @@ async function handleSetup(interaction, guild, client) {
             }
         );
     }
-
-    await InteractionHelper.safeDefer(interaction);
 
     const verifyEmbed = createEmbed({
         title: "Server Verification",
@@ -181,6 +181,7 @@ async function handleSetup(interaction, guild, client) {
         channelId: verificationChannel.id,
         messageId: verifyMessage.id,
         roleId: verifiedRole.id,
+        memberAccess,
         message: message,
         buttonText: buttonText
     };
@@ -188,6 +189,7 @@ async function handleSetup(interaction, guild, client) {
     await setGuildConfig(client, guild.id, guildConfig);
 
     await InteractionHelper.safeEditReply(interaction, {
+        content: null,
         embeds: [successEmbed(
             'Verification System Updated',
             [
