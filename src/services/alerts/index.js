@@ -5,6 +5,7 @@ import { targetEmbed } from '../embedColors.js';
 import { Mutex } from '../../utils/mutex.js';
 import { logger } from '../../utils/logger.js';
 import { creatorId, platforms, searchLive, twitch, watchLink, youtube } from './providers.js';
+import { alertMention } from './mentions.js';
 
 const key = guildId => 'guild:' + guildId + ':creator_alerts';
 const matches = (a, b) => a.platform === b.platform && a.creator === b.creator;
@@ -28,22 +29,46 @@ async function save(client, guildId, subscriptions) {
     if (!await client.db.set(key(guildId), subscriptions)) throw new Error('Unable to save alerts');
 }
 
-export function updateAlert(client, guildId, source, settings) {
+export function updateAlert(client, guildId, source, settings, validate) {
     return Mutex.runExclusive(key(guildId), async () => {
         const subscriptions = structuredClone(await listAlerts(client, guildId));
         const index = subscriptions.findIndex(sub => matches(source, sub));
         if (!settings) {
             if (index === -1) return 'No matching alert found.';
             subscriptions.splice(index, 1);
-        } else if (index !== -1) {
-            Object.assign(subscriptions[index], settings);
         } else {
-            if (subscriptions.length >= 20) return 'Remove an alert first. Each server can follow 20 creators.';
-            subscriptions.push({ ...source, ...settings, since: Date.now(), seen: [] });
+            if (index === -1 && subscriptions.length >= 20) return 'Remove an alert first. Each server can follow 20 creators.';
+            // Validate the merged settings under the same lock as delivery. In
+            // particular, moving a creator must recheck any saved pings there.
+            const previous = subscriptions[index] ?? { ...source, events: 'both', since: Date.now(), seen: [] };
+            const next = { ...previous, ...settings };
+            const issue = validate?.(next);
+            if (issue) return issue;
+            if (index === -1) subscriptions.push(next);
+            else subscriptions[index] = next;
         }
         await save(client, guildId, subscriptions);
         return null;
     });
+}
+
+// Test posts use the current destination and audience without ever recording
+// a synthetic event or consuming a later notification.
+export function withTestAlert(client, guildId, source, post) {
+    return Mutex.runExclusive(key(guildId), async () => {
+        const subscriptions = await listAlerts(client, guildId);
+        return post(subscriptions.find(item => matches(source, item)));
+    });
+}
+
+export function alertEmbed(source, event, { test = false, description } = {}) {
+    const name = (event.name || source.creator || 'Example creator').slice(0, 60);
+    const label = event.kind === 'live' ? 'Live now' : 'New video';
+    const title = [test && 'TEST', label, name, event.title].filter(Boolean).join(' • ');
+    const url = event.id ? watchLink(source, event) : null;
+    if (!url && !test) return null;
+    const embed = createEmbed({ title, description, url, author: platforms[source.platform], timestamp: true });
+    return targetEmbed(embed, 'alerts');
 }
 
 function skipReason(sub, event) {
@@ -64,20 +89,17 @@ export function deliver(client, guildId, source, event) {
         const sub = subscriptions.find(item => matches(source, item));
         const reason = skipReason(sub, event);
         if (reason) return reason;
-        const url = watchLink(sub, event);
-        if (!url) return 'invalid';
+        const embed = alertEmbed(sub, event);
+        if (!embed) return 'invalid';
         // Check again here in case the guild locked while a provider request
         // was in flight. Leave the event unseen so it can be retried later.
         if (await client.isSecurityLocked?.(guildId)) return 'locked';
         const channel = client.guilds.cache.get(guildId)?.channels.cache.get(sub.channelId);
         if (!channel?.isSendable()) throw new Error('Announcement channel unavailable');
-        // Keep untrusted titles in the embed title, whose sole link is the
-        // fixed platform URL. Mentions and arbitrary Markdown are never sent.
-        const name = (event.name || sub.creator).slice(0, 60);
-        const label = event.kind === 'live' ? 'Live now' : 'New video';
-        const title = [label, name, event.title].filter(Boolean).join(' • ');
-        const embed = createEmbed({ title, url, author: platforms[sub.platform], timestamp: true });
-        await channel.send({ embeds: [targetEmbed(embed, 'alerts')], allowedMentions: { parse: [] } });
+        // Only a saved target can enter message content. Provider data stays in the embed.
+        const { content, allowedMentions, issue } = alertMention(channel, sub[event.kind + 'Ping']);
+        if (issue) logger.warn('Sending creator alert without a ping. ' + issue, { guildId, channelId: sub.channelId });
+        await channel.send({ content, embeds: [embed], allowedMentions });
         sub.seen = [...sub.seen.slice(-99), event.kind + ':' + event.id];
         await save(client, guildId, subscriptions);
         return 'sent';

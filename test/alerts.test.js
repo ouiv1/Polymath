@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { MessageFlags, PermissionsBitField } from 'discord.js';
 import alerts from '../src/commands/Community/modules/alerts.js';
-import { alertsWebhook, deliver, pollAlerts, updateAlert } from '../src/services/alerts/index.js';
+import { alertsWebhook, deliver, listAlerts, pollAlerts, updateAlert } from '../src/services/alerts/index.js';
 import { creatorId, watchLink } from '../src/services/alerts/providers.js';
 
 const guildId = '123456789012345678';
@@ -22,6 +23,32 @@ function fixture() {
     return { sent, channel, client };
 }
 
+function commandFixture() {
+    const { sent, channel, client } = fixture();
+    const guild = client.guilds.cache.get(guildId);
+    const member = { guild, id: 'manager', permissions: new PermissionsBitField(['ManageGuild', 'ViewChannel', 'SendMessages', 'MentionEveryone']) };
+    const bot = { guild, id: 'bot', permissions: new PermissionsBitField(['ViewChannel', 'SendMessages', 'EmbedLinks', 'MentionEveryone']) };
+    const role = { guild, id: '123456789012345679', mentionable: true };
+    Object.assign(guild, { id: guildId, members: { me: bot }, roles: { cache: new Map([[role.id, role]]) } });
+    Object.assign(channel, { id: settings.channelId, guild, guildId, permissionsFor: actor => actor.permissions });
+    async function run(action, values) {
+        let response;
+        await alerts.execute({
+            guildId, guild, client, member, memberPermissions: member.permissions, user: { id: member.id }, channel,
+            options: {
+                getSubcommand: () => action,
+                getString: key => values[key] ?? null,
+                getChannel: key => values[key] ?? null,
+                getRole: key => values[key] ?? null,
+            },
+            deferReply: async options => assert.equal(options.flags, MessageFlags.Ephemeral),
+            editReply: async payload => { response = payload; },
+        });
+        return response;
+    }
+    return { sent, client, channel, member, bot, guild, role, run };
+}
+
 function environment(t, fields) {
     for (const [key, value] of Object.entries(fields)) {
         const original = process.env[key];
@@ -34,13 +61,166 @@ function environment(t, fields) {
 }
 
 test('alerts commands serialize and require Manage Server even in a shared group', async () => {
-    assert.deepEqual(alerts.data.toJSON().options.map(item => item.name), ['set', 'remove', 'list']);
+    const commands = alerts.data.toJSON().options;
+    assert.deepEqual(commands.map(item => item.name), ['set', 'remove', 'list', 'test']);
+    for (const option of ['live_ping', 'video_ping', 'live_role', 'video_role']) {
+        assert.ok(commands[0].options.some(item => item.name === option));
+    }
     const response = await alerts.execute({ guild: {}, memberPermissions: { has: () => false }, reply: x => x });
     assert.match(response.content, /Manage Server/);
     assert.equal(creatorId('tiktok', '@Alice'), 'alice');
     assert.equal(creatorId('youtube', youtube.creator), youtube.creator);
     assert.equal(creatorId('twitch', 'example.com/avatar'), null);
     assert.equal(watchLink(tiktok, { id: '1/hack', kind: 'live' }), null);
+});
+
+test('live and video audiences can be edited independently without replaying events', async () => {
+    const { run, channel, client, role, sent } = commandFixture();
+    await run('set', { ...youtube, channel, live_role: role, video_ping: 'here' });
+    const live = { kind: 'live', id: 'abcdefghijk', title: '@everyone <@123456789012345678>' };
+    await deliver(client, guildId, youtube, live);
+    await deliver(client, guildId, youtube, { kind: 'video', id: '12345678901', title: '@everyone' });
+    assert.equal(sent[0].content, '<@&' + role.id + '>');
+    assert.deepEqual(sent[0].allowedMentions, { parse: [], roles: [role.id] });
+    assert.equal(sent[1].content, '@here');
+    assert.deepEqual(sent[1].allowedMentions, { parse: ['everyone'] });
+
+    const [before] = structuredClone(await listAlerts(client, guildId));
+    await run('set', { ...youtube, video_ping: 'everyone' });
+    const [after] = await listAlerts(client, guildId);
+    assert.deepEqual(after, { ...before, livePing: role.id, videoPing: 'everyone' });
+    assert.equal(await deliver(client, guildId, youtube, live), 'duplicate');
+    await deliver(client, guildId, youtube, { kind: 'video', id: '23456789012' });
+    assert.equal(sent[2].content, '@everyone');
+    await run('set', { ...youtube, video_ping: 'none' });
+    await deliver(client, guildId, youtube, { kind: 'video', id: '34567890123' });
+    assert.ok(!sent[3].content);
+    assert.deepEqual(sent[3].allowedMentions, { parse: [] });
+});
+
+test('conflicting options and missing destination permissions cannot add a ping', async () => {
+    const { run, client, channel, member, bot, role, guild } = commandFixture();
+    await run('set', { ...youtube, channel, live_role: role, live_ping: 'here' });
+    member.permissions.remove('MentionEveryone');
+    await run('set', { ...youtube, channel, video_ping: 'everyone' });
+    member.permissions.add('MentionEveryone');
+    bot.permissions.remove('MentionEveryone');
+    await run('set', { ...youtube, channel, live_ping: 'here' });
+    assert.deepEqual(await listAlerts(client, guildId), []);
+
+    bot.permissions.add('MentionEveryone');
+    await run('set', { ...youtube, channel, live_ping: 'here' });
+    const restricted = {
+        ...channel, id: 'restricted',
+        permissionsFor: actor => actor === member ? new PermissionsBitField(['ViewChannel', 'SendMessages']) : bot.permissions,
+    };
+    guild.channels.cache.set(restricted.id, restricted);
+    await run('set', { ...youtube, channel: restricted });
+    assert.equal((await listAlerts(client, guildId))[0].channelId, channel.id);
+});
+
+test('deleted roles and lost bot permissions fall back to an announcement with no ping', async () => {
+    const { client, guild, bot, sent, role } = commandFixture();
+    await updateAlert(client, guildId, youtube, { ...settings, livePing: 'everyone', videoPing: role.id });
+    guild.roles.cache.delete(role.id);
+    bot.permissions.remove('MentionEveryone');
+    await deliver(client, guildId, youtube, { kind: 'video', id: 'abcdefghijk' });
+    await deliver(client, guildId, youtube, { kind: 'live', id: '12345678901' });
+    assert.equal(sent.length, 2);
+    for (const payload of sent) {
+        assert.ok(!payload.content);
+        assert.deepEqual(payload.allowedMentions, { parse: [] });
+    }
+});
+
+test('default YouTube and Twitch samples preview both event types without fetching, posting or saving', async t => {
+    const { run, client, sent } = commandFixture();
+    const fetch = t.mock.method(globalThis, 'fetch', async () => assert.fail('Unexpected provider request'));
+    for (const platform of ['youtube', 'twitch']) {
+        for (const event of ['live', 'video']) {
+            const preview = await run('test', { platform, event });
+            const embed = preview.embeds[0].toJSON();
+            assert.match(JSON.stringify(embed), /test/i);
+            assert.match(embed.title, event === 'live' ? /live/i : /video/i);
+        }
+    }
+    assert.equal(fetch.mock.callCount(), 0);
+    assert.equal(sent.length, 0);
+    assert.deepEqual(await listAlerts(client, guildId), []);
+});
+
+test('test posts are silent unless explicitly pinging a saved audience and never consume event IDs', async () => {
+    const { run, client, sent, member, guild, channel } = commandFixture();
+    await updateAlert(client, guildId, youtube, { ...settings, livePing: 'here' });
+    const original = structuredClone(await listAlerts(client, guildId));
+    const request = { ...youtube, event: 'live' };
+    await run('test', { ...request, mode: 'post' });
+    assert.match(JSON.stringify(sent[0].embeds[0].toJSON()), /test/i);
+    assert.deepEqual(sent[0].allowedMentions, { parse: [] });
+    await run('test', { ...request, mode: 'ping' });
+    assert.equal(sent[1].content, '@here');
+    assert.deepEqual(sent[1].allowedMentions, { parse: ['everyone'] });
+
+    const other = { ...channel, id: 'other' };
+    guild.channels.cache.set(other.id, other);
+    await run('test', { ...request, mode: 'ping', channel: other });
+    member.permissions.remove('MentionEveryone');
+    await run('test', { ...request, mode: 'ping' });
+    member.permissions.remove('SendMessages');
+    await run('test', { ...request, mode: 'post' });
+    member.permissions.add('SendMessages');
+    client.isSecurityLocked = () => true;
+    await run('test', { ...request, mode: 'post' });
+    assert.equal(sent.length, 2);
+    assert.deepEqual(await listAlerts(client, guildId), original);
+});
+
+test('Twitch settings and private samples work before credentials are available', async t => {
+    environment(t, { TWITCH_CLIENT_ID: '', TWITCH_CLIENT_SECRET: '', ALERTS_WEBHOOK_SECRET: '' });
+    const { run, channel, client, role, sent, member } = commandFixture();
+    const source = { platform: 'twitch', creator: 'alice' };
+    const result = await run('set', { ...source, channel, live_role: role, video_ping: 'everyone', events: 'live' });
+    assert.match(result, /Inactive.*TWITCH_CLIENT_ID/);
+    const preview = await run('test', { ...source, event: 'video' });
+    assert.match(preview.embeds[0].toJSON().description, /@everyone.*\n.*disabled/);
+    const list = await run('list', {});
+    const field = list.embeds[0].toJSON().fields[0];
+    assert.ok(field.value.includes('<@&' + role.id + '>') && field.value.includes('@everyone'));
+    assert.deepEqual(list.allowedMentions, { parse: [] });
+    const choices = await alerts.autocomplete({
+        client, guildId, guild: member.guild, memberPermissions: member.permissions,
+        options: { getString: () => 'twitch', getFocused: () => '@AL' }, respond: items => items,
+    });
+    assert.deepEqual(choices, [{ name: 'Twitch · alice', value: 'alice' }]);
+    await run('test', { ...source, mode: 'ping', event: 'video' });
+    assert.equal(sent.length, 0);
+});
+
+test('private checks use provider results and never claim or announce the matching event', async t => {
+    environment(t, { YOUTUBE_API_KEY: '' });
+    const { run, sent, client } = commandFixture();
+    await updateAlert(client, guildId, youtube, { ...settings, videoPing: 'everyone' });
+    const event = { kind: 'video', id: 'abcdefghijk' };
+    t.mock.method(globalThis, 'fetch', async () => new Response(
+        '<feed><entry><yt:channelId>' + youtube.creator + '</yt:channelId><yt:videoId>' + event.id
+        + '</yt:videoId><published>2099-01-01T12:00:00Z</published></entry></feed>'));
+    const response = await run('test', { ...youtube, mode: 'check', event: 'video' });
+    assert.equal(response.embeds[0].toJSON().url, watchLink(youtube, event));
+    assert.deepEqual(response.allowedMentions, { parse: [] });
+    assert.equal(sent.length, 0);
+    assert.equal(await deliver(client, guildId, youtube, event), 'sent');
+    assert.equal(sent[0].content, '@everyone');
+});
+
+test('moving an alert rechecks the saved broadcast in the new channel', async () => {
+    const { run, channel, member, client } = commandFixture();
+    await run('set', { ...youtube, channel, video_ping: 'here' });
+    const other = { ...channel, id: 'other', permissionsFor: actor =>
+        actor === member ? new PermissionsBitField(['ViewChannel', 'SendMessages']) : actor.permissions };
+    await run('set', { ...youtube, channel: other });
+    assert.equal((await listAlerts(client, guildId))[0].channelId, channel.id);
+    await run('set', { ...youtube, channel: other, video_ping: 'none' });
+    assert.equal((await listAlerts(client, guildId))[0].channelId, other.id);
 });
 
 test('set requires access to the destination and public feed polling works without a key', async t => {
@@ -53,6 +233,7 @@ test('set requires access to the destination and public feed polling works witho
             getSubcommand: () => 'set',
             getString: key => youtube[key],
             getChannel: () => channel,
+            getRole: () => null,
         },
         deferReply: async () => {}, editReply: value => value,
     };
@@ -69,6 +250,7 @@ test('set requires access to the destination and public feed polling works witho
     assert.equal(fetch.mock.callCount(), 1);
     assert.equal(sent.length, 1);
     assert.equal(sent[0].embeds[0].toJSON().url, 'https://www.youtube.com/watch?v=abcdefghijk');
+    assert.deepEqual(sent[0].allowedMentions, { parse: [] });
 });
 
 test('webhook accepts only authenticated events matching an existing subscription', async t => {
@@ -83,6 +265,7 @@ test('webhook accepts only authenticated events matching an existing subscriptio
     assert.equal(await relay(event), 404);
     await updateAlert(client, guildId, tiktok, settings);
     assert.equal(await relay({ ...event, channelId: 'channel' }), 400);
+    assert.equal(await relay({ ...event, videoPing: 'everyone' }), 400);
     assert.equal(await relay({ ...event, title: 'https://example.org' }), 400);
     assert.equal(await relay({ ...event, id: '12/34' }), 400);
     assert.equal(await relay({ ...event, creator: 'other' }), 404);

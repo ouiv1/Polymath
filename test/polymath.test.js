@@ -41,7 +41,7 @@ test('one guild-only slash command groups staff actions and owner emergency cont
     assert.equal(data.name, 'polymath');
     assert.deepEqual(data.contexts, [0]);
     assert.deepEqual(data.options.flatMap(group => group.options.map(sub => group.name + ' ' + sub.name)).sort(), [
-        'alerts list', 'alerts remove', 'alerts set', 'colors reset', 'colors set', 'colors show',
+        'alerts list', 'alerts remove', 'alerts set', 'alerts test', 'colors reset', 'colors set', 'colors show',
         'guard identify', 'guard setup', 'guard status', 'role give', 'role take',
         'security lock', 'security status', 'security unlock',
     ]);

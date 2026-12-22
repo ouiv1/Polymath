@@ -97,7 +97,31 @@ Use a [Lavalink 4.2 or newer node with DAVE support](https://github.com/lavalink
 
 ### Creator announcements
 
-With Manage Server, use `/polymath alerts set` and select a platform, creator, channel and event filter. Repeat with the same creator to change the channel or filter. Check `/polymath alerts list` for the active delivery method or use `/polymath alerts remove`. Each server can follow up to 20 creators.
+With **Manage Server**, use `/polymath alerts set` and select a platform, creator and channel. New subscriptions default to all available events with pings off. To edit an alert, select the same creator and supply only the options you want to change. Check `/polymath alerts list` for channels, pings and delivery status. Use `/polymath alerts remove` to stop following a creator. Each server can follow up to 20 creators.
+
+| Alert | Choose a role | Or choose a broadcast or turn pings off |
+| --- | --- | --- |
+| Streams | `live_role` | `live_ping` → @here, @everyone or Off |
+| Videos | `video_role` | `video_ping` → @here, @everyone or Off |
+
+Each event has one audience. For example, select **Stream Alerts** in `live_role` and **@here** in `video_ping`. Choosing **Off** clears the previous role or broadcast for that event. Use `events` to change which announcements get posted.
+
+Both you and Polymath need permission to send messages and mention the chosen audience in the destination. Polymath also needs **Embed Links**. If a role disappears or Polymath loses permission to mention it, announcements continue without a ping.
+
+#### Testing an alert
+
+Run `/polymath alerts test` and choose **YouTube** or **Twitch** and **Live stream** or **Video**. The default private sample works without a creator or provider credentials. Choose a saved creator to preview its filter, channel and ping. Tests leave event history unchanged.
+
+| Mode | What happens |
+| --- | --- |
+| Private sample | Shows only you a sample. Nobody gets pinged. |
+| Post sample without pings | Posts a labeled test in the selected channel or the creator’s saved channel. |
+| Post sample and actually ping the saved audience | **Sends a real ping** for an enabled event in the saved channel. You cannot override the destination. |
+| Check YouTube or Twitch privately | Looks up the creator and shows a matching event or explains why none was found. YouTube checks the recent feed and skips the scheduled live search. |
+
+You can save YouTube and Twitch alerts before configuring credentials. Check the delivery status before relying on them. Inactive alerts start working when the required credentials or relay are available.
+
+#### Provider setup
 
 | Platform | Creator field | Delivery |
 | --- | --- | --- |
