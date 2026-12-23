@@ -25,6 +25,7 @@ export const LoggingConfigSchema = z
     ignore: LogIgnoreSchema.optional(),
     enabledEvents: z.record(z.string(), z.boolean()).default({}),
     deletedText: z.boolean().default(false),
+    editedText: z.boolean().optional(),
     deletedImages: z.boolean().default(false),
     // legacy flat fields — accepted on parse, stripped on normalize
     channelId: z.string().nullable().optional(),

@@ -2,10 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ChannelType, PermissionsBitField } from 'discord.js';
 import onCreate from '../src/events/messageCreate.js';
+import onUpdate from '../src/events/messageUpdate.js';
 import onDelete from '../src/events/messageDelete.js';
 import onBulkDelete from '../src/events/messageDeleteBulk.js';
 import { clearImages, rememberImages } from '../src/services/deletedImageCache.js';
-import { clearText } from '../src/services/deletedTextCache.js';
+import { clearText, rememberText } from '../src/services/deletedTextCache.js';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64');
 
@@ -50,6 +51,62 @@ function fixture(t) {
     const bulk = messages => onBulkDelete.execute(new Map(messages.map(m => [m.id, m])));
     return { sent, fetch, logging, bot, everyone, audit, message, bulk };
 }
+
+test('edits quote both versions for members and bots and deletion uses the latest version', async t => {
+    const { logging, message, sent } = fixture(t);
+    logging.deletedText = true;
+    for (const user of ['member', 'bot']) {
+        const original = message(user, user);
+        const updated = { ...original, content: 'New @everyone Bearer private-token', editedTimestamp: Date.now() };
+        await onUpdate.execute(original, updated);
+        const log = sent.at(-1);
+        assert.match(log.content, /Before.*Original.*After.*New @everyone/s);
+        assert.doesNotMatch(log.content, /example.org|hidden|private-token/);
+        assert.match(log.description, /Jump to message.*discord.com\/channels\/guild\/general/);
+        assert.deepEqual(log.allowedMentions, { parse: [] });
+        await onDelete.execute({ ...updated, partial: true, content: null, author: null });
+        assert.match(sent.at(-1).content, /New @everyone/);
+        assert.doesNotMatch(sent.at(-1).content, /Original/);
+    }
+});
+
+test('edits handle unavailable originals, use cached originals when present and stay within Discord limits', async t => {
+    const { logging, message, sent } = fixture(t);
+    logging.deletedText = true;
+    const original = message('503');
+    const edited = { ...original, content: 'z'.repeat(2000), editedTimestamp: Date.now() };
+    await onUpdate.execute(null, edited);
+    assert.match(sent[0].content, /Original text unavailable/);
+    await rememberText(original);
+    await onUpdate.execute({ ...original, partial: true, content: null }, edited);
+    assert.match(sent[1].content, /Original 503/);
+    assert.ok(sent[1].content.length <= 2000);
+});
+
+test('edit settings, privacy, source exclusions and ignore filters apply before quoting text', async t => {
+    const { logging, message, sent, everyone } = fixture(t);
+    Object.assign(logging, { deletedText: true, editedText: false });
+    const old = message('504');
+    const edit = overrides => onUpdate.execute(old, { ...old, content: 'updated', ...overrides });
+    await edit();
+    logging.editedText = true;
+    everyone.add('ViewChannel');
+    await edit();
+    assert.equal(sent.length, 2);
+    assert.ok(sent.every(post => !post.content));
+    everyone.remove('ViewChannel');
+    await edit({ channelId: 'audit' });
+    await edit({ author: old.client.user });
+    await edit({ content: old.content });
+    logging.ignore = { users: ['member'] };
+    await edit();
+    logging.ignore = { channels: ['general'] };
+    await edit();
+    logging.ignore = {};
+    logging.enabledEvents = { 'message.edit': false };
+    await edit();
+    assert.equal(sent.length, 2);
+});
 
 test('default deletion logs identify members and bots without copying message text or images', async t => {
     const { sent, fetch, message } = fixture(t);

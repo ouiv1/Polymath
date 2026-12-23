@@ -35,10 +35,10 @@ test('history check counts only matching bot embeds and does not cache or expose
   perms.add('ReadMessageHistory');
   channel.messages = { fetch: async options => {
     assert.deepEqual(options, { limit: 50, cache: false });
-    return new Map(['Joined voice channel', 'Bulk message deletion', 'Message deleted', 'secret']
+    return new Map(['Joined voice channel', 'Bulk message deletion', 'Message deleted', 'secret', 'Message edited']
       .map((title, i) => [i, { author: { id: i === 2 ? 'other' : 'bot' }, embeds: [{ title }] }]));
   } };
-  assert.equal(await recentAudit(guild, 'secret-channel'), 'Last 4 posts · voice logs 1 · deletion logs 1');
+  assert.equal(await recentAudit(guild, 'secret-channel'), 'Last 5 posts · voice logs 1 · deletion logs 1 · edit logs 1');
 });
 
 test('private check identifies filters and the hosting summary excludes account and destination IDs', async () => {

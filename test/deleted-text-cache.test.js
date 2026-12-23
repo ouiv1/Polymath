@@ -7,14 +7,14 @@ import onUpdate from '../src/events/messageUpdate.js';
 
 function fixture(t) {
   const logging = { enabled: true, deletedText: true, channels: { audit: 'audit' } };
-  const guild = { id: 'guild', roles: { everyone: {} }, channels: { cache: new Map() } };
+  const guild = { id: 'guild', roles: { everyone: {} }, members: { me: {} }, channels: { cache: new Map() } };
   const audit = { guild, type: ChannelType.GuildText, permissionsFor: () => ({ has: () => false }) };
   guild.channels.cache.set('audit', audit);
   guild.channels.cache.set('other', audit);
   const message = {
     id: '123', author: { id: 'person', bot: true }, guild, channel: { id: 'source' },
     content: 'hello https://example.org/secret password=hidden',
-    client: { db: { get: async () => ({ logging }) } },
+    client: { guilds: { cache: new Map([[guild.id, guild]]) }, db: { get: async () => ({ logging }) } },
   };
   const partial = { ...message, author: null, content: null, partial: true };
   t.after(() => clearText(guild.id));

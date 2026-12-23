@@ -6,6 +6,7 @@ const permissions = ['ViewChannel', 'SendMessages', 'EmbedLinks'];
 const groups = {
   deletions: [EVENT_TYPES.MESSAGE_DELETE, EVENT_TYPES.MESSAGE_BULK_DELETE],
   voice: [EVENT_TYPES.VOICE_JOIN, EVENT_TYPES.VOICE_LEAVE, EVENT_TYPES.VOICE_MOVE],
+  edits: [EVENT_TYPES.MESSAGE_EDIT],
   purges: [EVENT_TYPES.MODERATION_PURGE],
 };
 
@@ -29,6 +30,7 @@ export function inspectLogging(guild, config) {
     logging.enabled ? 'enabled' : 'disabled', 'audit ' + destination, 'logs match ' + match,
     ...categories, 'ignored users ' + (ignore.users?.length ?? 0), 'ignored channels ' + (ignore.channels?.length ?? 0),
     'private ' + isPrivateAudit(channel), 'text ' + !!(logging.deletedText || process.env.LOG_MESSAGE_CONTENT === 'true'),
+    'edit previews ' + !!((logging.editedText ?? logging.deletedText) || process.env.LOG_MESSAGE_CONTENT === 'true'),
     'images ' + !!logging.deletedImages, 'attach ' + !!perms?.has('AttachFiles'),
   ].join(' · ');
   return { summary, audit, destination, categories };
@@ -40,14 +42,15 @@ export async function recentAudit(guild, audit) {
   const me = guild.members.me;
   if (!channel || !me || !channel.permissionsFor(me)?.has('ReadMessageHistory')) return 'History unavailable';
   const messages = await channel.messages.fetch({ limit: 50, cache: false });
-  let voice = 0, deleted = 0;
+  let voice = 0, deleted = 0, edits = 0;
   for (const message of messages.values()) {
     if (message.author?.id !== me.id) continue;
     const title = message.embeds?.[0]?.title;
     if (['Joined voice channel', 'Left voice channel', 'Moved between voice channels'].includes(title)) voice++;
     if (['Message deleted', 'Bulk message deletion'].includes(title)) deleted++;
+    if (title === 'Message edited') edits++;
   }
-  return `Last ${messages.size} posts · voice logs ${voice} · deletion logs ${deleted}`;
+  return `Last ${messages.size} posts · voice logs ${voice} · deletion logs ${deleted} · edit logs ${edits}`;
 }
 
 // Only capabilities and counts go to the host. No channel names, IDs or message data.
@@ -58,7 +61,7 @@ export async function loggingHealth(client) {
     const { summary } = inspectLogging(guild, config);
     counts.set(summary, (counts.get(summary) ?? 0) + 1);
   }
-  const listeners = [Events.MessageDelete, Events.MessageBulkDelete, Events.VoiceStateUpdate]
+  const listeners = [Events.MessageDelete, Events.MessageBulkDelete, Events.MessageUpdate, Events.VoiceStateUpdate]
     .filter(name => client.listenerCount(name) === 0);
   return [listeners.length ? 'Missing handlers ' + listeners.join(', ') : 'Handlers loaded',
     ...Array.from(counts, ([status, count]) => count + ' server(s) · ' + status)].join(' | ');
@@ -76,9 +79,9 @@ export function loggingReport(interaction, config) {
   if (destination !== 'ready') lines.push('Choose a text channel with `/logging channel destination:Audit`. Give Polymath View Channel, Send Messages and Embed Links.');
   if (ignore.users?.includes(interaction.user.id)) lines.push('Your account is on the ignore list.');
   if (ignore.channels?.includes(interaction.channelId)) lines.push('This channel is on the ignore list.');
-  if (audit === interaction.channelId) lines.push('Deletions inside the audit channel are skipped. Check a different channel.');
+  if (audit === interaction.channelId) lines.push('Edits and deletions inside the audit channel are skipped. Check a different channel.');
   if (!interaction.channel?.permissionsFor(interaction.guild.members.me)?.has('ViewChannel')) lines.push('Polymath cannot view this source channel.');
-  lines.push('Use **Event Categories** and **Ignore Filters** in `/logging dashboard`. Check previews with `/logging deleted`.',
+  lines.push('Use **Event Categories** and **Ignore Filters** in `/logging dashboard`. Check previews with `/logging edited` or `/logging deleted`.',
     'This check does not post a test message. Ordinary new chat messages are not mirrored.');
   return lines.join('\n');
 }

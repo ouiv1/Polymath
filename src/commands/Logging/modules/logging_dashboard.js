@@ -12,6 +12,7 @@ import {
 } from '../../../utils/logging/loggingUi.js';
 import { InteractionHelper } from '../../../utils/interactionHelper.js';
 import { logger } from '../../../utils/logger.js';
+import { editedStatus } from './logging_edited.js';
 
 import { replyUserError, ErrorTypes } from '../../../utils/errorHandler.js';
 export function getCategoryStatus(enabledEvents, category, auditEnabled) {
@@ -80,6 +81,10 @@ export async function buildLoggingDashboardView(interaction, client) {
           `**Reports:** ${reportsChannel}`,
         ].join('\n'),
         inline: false,
+      },
+      {
+        name: 'Edited message previews',
+        value: `${editedStatus(guildConfig.logging)} · Use \`/logging edited\` to check or change this setting.`,
       },
       {
         name: 'Deleted message previews',

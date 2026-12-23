@@ -6,6 +6,7 @@ import { InteractionHelper } from '../../utils/interactionHelper.js';
 import dashboard from './modules/logging_dashboard.js';
 import channel from './modules/logging_channel.js';
 import deleted from './modules/logging_deleted.js';
+import edited from './modules/logging_edited.js';
 
 import { replyUserError, ErrorTypes } from '../../utils/errorHandler.js';
 export default {
@@ -14,6 +15,10 @@ export default {
         .setDescription('Manage server logging — channels, filters, and event categories.')
         .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
         .setDMPermission(false)
+        .addSubcommand(sub => sub.setName('edited')
+            .setDescription('Check or change before and after previews for edited messages.')
+            .addBooleanOption(option => option.setName('text')
+                .setDescription('Show redacted text before and after an edit in the private audit channel.')))
         .addSubcommand(sub => sub.setName('check').setDescription('Privately check audit delivery, permissions and filters in this channel.'))
         .addSubcommand((subcommand) =>
             subcommand
@@ -60,6 +65,7 @@ export default {
     async execute(interaction, config, client) {
         try {
             const subcommand = interaction.options.getSubcommand();
+            if (subcommand === 'edited') return await edited.execute(interaction, config, client);
             if (subcommand === 'check') {
                 if (interaction._isPrefixCommand) return interaction.reply('Use `/logging check` for private diagnostics.');
                 if (!await InteractionHelper.safeDefer(interaction, { flags: MessageFlags.Ephemeral })) return;

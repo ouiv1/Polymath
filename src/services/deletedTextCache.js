@@ -51,6 +51,14 @@ export async function rememberText(message) {
   await entry.ready;
 }
 
+// Read the last known version before an edit replaces the deletion snapshot.
+export function previousText(message) {
+  const entry = entries.get(`${message.guild?.id}:${message.id}`);
+  if (!entry || entry.channelId !== (message.channelId ?? message.channel?.id) ||
+      entry.authorId !== message.author?.id || Date.now() >= entry.expires) return null;
+  return entry.snapshot ?? null;
+}
+
 export async function takeText(message) {
   const entry = entries.get(`${message.guild?.id}:${message.id}`);
   if (!entry || entry.channelId !== (message.channelId ?? message.channel?.id)) return null;

@@ -1,12 +1,12 @@
 import { Events } from 'discord.js';
 import { rememberImages } from '../services/deletedImageCache.js';
-import { rememberText } from '../services/deletedTextCache.js';
-import { logEvent, EVENT_TYPES } from '../services/loggingService.js';
+import { previousText, rememberText } from '../services/deletedTextCache.js';
+import { isPrivateAudit, logEvent, EVENT_TYPES } from '../services/loggingService.js';
 import { logger } from '../utils/logger.js';
 import { formatLogLine } from '../utils/logging/logEmbeds.js';
-import { auditExcerpt } from '../utils/logPrivacy.js';
+import { redactedExcerpt } from '../utils/logPrivacy.js';
 
-const MAX_LOGGED_EDIT_CONTENT_LENGTH = 512;
+const excerptLimit = 900;
 
 export default {
   name: Events.MessageUpdate,
@@ -15,6 +15,8 @@ export default {
   async execute(oldMessage, newMessage) {
     try {
       if (!newMessage.guild) return;
+      const uncached = !oldMessage || oldMessage.partial;
+      const previous = uncached ? previousText(newMessage) : null;
       if (newMessage.partial || oldMessage?.content !== newMessage.content) {
         void rememberText(newMessage).catch(() => logger.warn('Could not refresh audit text'));
       }
@@ -23,34 +25,38 @@ export default {
           [...(newMessage.attachments?.keys() ?? [])].some(id => !oldMessage?.attachments?.has(id))) {
         void rememberImages(newMessage).catch(() => logger.warn('Could not refresh audit images'));
       }
-      if (newMessage.author?.bot || !oldMessage || oldMessage.partial) return;
-
-      if (oldMessage.content === newMessage.content) return;
+      const { guild, client, author, id, content, editedTimestamp } = newMessage;
+      const channelId = newMessage.channelId ?? newMessage.channel?.id;
+      if (!author || !channelId || author.id === client.user?.id || client.isSecurityLocked?.(guild.id)) return;
+      if (uncached ? !Number.isFinite(editedTimestamp) : oldMessage.content === content) return;
 
       const metaLines = [
-        formatLogLine('Channel', newMessage.channel ? `${newMessage.channel.name} ${newMessage.channel.toString()}` : 'Unknown'),
-        formatLogLine('Message ID', `\`${newMessage.id}\``),
-        formatLogLine('Message author', newMessage.author ? newMessage.author.toString() : 'Unknown'),
-        formatLogLine('Message created', `<t:${Math.floor(newMessage.createdTimestamp / 1000)}:R>`),
+        formatLogLine(author.bot ? 'Bot' : 'Member', `${author} (\`${author.id}\`)`),
+        formatLogLine('Channel', `<#${channelId}>`),
+        formatLogLine('Message', `[Jump to message](https://discord.com/channels/${guild.id}/${channelId}/${id}) · \`${id}\``),
       ];
-
-      const fields = process.env.LOG_MESSAGE_CONTENT === 'true' ? [
-        { name: 'Before', value: auditExcerpt(oldMessage.content, MAX_LOGGED_EDIT_CONTENT_LENGTH), inline: true },
-        { name: 'After', value: auditExcerpt(newMessage.content, MAX_LOGGED_EDIT_CONTENT_LENGTH), inline: true },
-      ] : [];
+      if (Number.isFinite(editedTimestamp)) metaLines.push(formatLogLine('Edited', `<t:${Math.floor(editedTimestamp / 1000)}:f>`));
 
       await logEvent({
-        client: newMessage.client,
-        guildId: newMessage.guild.id,
+        client, guildId: guild.id,
         eventType: EVENT_TYPES.MESSAGE_EDIT,
-        data: {
-          title: 'Message edited',
-          lines: metaLines,
-          quoted: true,
-          fields,
-          userId: newMessage.author?.id,
-          channelId: newMessage.channel.id,
-        }
+        data: { userId: author.id, channelId },
+        prepare({ config, channel, logChannelId }) {
+          if (logChannelId === channelId || client.isSecurityLocked?.(guild.id)) return null;
+          const privateAudit = isPrivateAudit(channel);
+          const globalText = process.env.LOG_MESSAGE_CONTENT === 'true';
+          const localText = config.logging.editedText ?? config.logging.deletedText;
+          const show = (privateAudit && (localText === true || globalText)) || (globalText && !author.bot);
+          let preview;
+          if (show) {
+            const cached = privateAudit && config.logging.deletedText && previous?.auditId === logChannelId
+              ? previous.text.slice(0, excerptLimit) : null;
+            const before = uncached ? cached ?? '*Original text unavailable*' : redactedExcerpt(oldMessage.content, excerptLimit);
+            const after = redactedExcerpt(content, excerptLimit);
+            preview = `**Message edited** · <@${author.id}> in <#${channelId}>\n**Before**\n> ${before}\n**After**\n> ${after}`;
+          }
+          return { content: preview, data: { title: 'Message edited', lines: metaLines }, attachments: [] };
+        },
       });
 
     } catch (error) {

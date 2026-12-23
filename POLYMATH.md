@@ -31,13 +31,15 @@ For local Compose, set a unique `POSTGRES_PASSWORD` in the ignored environment f
 4. Run `/logging channel` with **Audit** and a private staff channel. In `/logging dashboard`, enable logging and the moderation, member and role events you want.
 5. Check `/polymath guard status` for settings and audit destination. New configurations default to **Log only** for both options. Previously saved values still apply. Set `botalerts` to true in `/polymath guard setup` for a summary of sensitive permissions when a bot joins.
 
-### Deleted messages, images and voice activity
+### Edited messages, deleted messages, images and voice activity
 
 If logs are missing, run `/logging check` in the channel where an event happened. It privately checks the saved destination, permissions, enabled event counts and ignore filters. Deletions inside the audit channel are skipped to prevent loops.
 
 1. Pick a staff-only text channel with `/logging channel destination:Audit channel:#staff-logs`. Hide it from @everyone and review which roles can read it. Give Polymath View Channel, Send Messages, Embed Links and Attach Files.
-2. Open `/logging dashboard` → **Event Categories**. Enable **Messages** for deletions, **Moderation** for purge actions and **Voice** for joins, moves and leaves by bots and members. Voice events record account, channel and time without recording audio. Ignoring either channel suppresses a move.
+2. Open `/logging dashboard` → **Event Categories**. Enable **Messages** for edits and deletions, **Moderation** for purge actions and **Voice** for joins, moves and leaves by bots and members. Voice events record account, channel and time without recording audio. Ignoring either channel suppresses a move.
 3. Run `/logging deleted text:true images:true` to opt in to previews. Omit both options to check settings. Use `text:false images:false` to turn them off. The existing global `LOG_MESSAGE_CONTENT=true` override still enables excerpts for edits and individual member deletions. Tell members what the server logs and limit access to staff.
+
+Edit previews follow the deleted text setting unless you override it with `/logging edited text:true` or `/logging edited text:false`. Use `/logging edited` to check the setting. Each text change by a member or another bot shows **Before** and **After** excerpts of up to 900 characters each, plus a link to the message. If the original was unavailable, the log says so. Polymath skips its own edits, edits in the audit channel and updates that only refresh link previews.
 
 With previews enabled, deleted text appears as a quote in the audit channel. Image uploads appear inline and spoilers stay covered. The log identifies the author when available. Discord's deletion event does not identify who deleted the post. Polymath records the moderator for its own purges.
 
