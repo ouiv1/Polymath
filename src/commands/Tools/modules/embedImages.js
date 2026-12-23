@@ -38,8 +38,17 @@ export function imageModal(id, state) {
     return modal;
 }
 
-// Pasted URLs are passed to Discord unchanged. Only Discord's resolved uploads
-// can supply a file for the bot to download and attach to a published message.
+// Only Discord's resolved uploads can supply a file for the bot to download.
+export function discordImageUpload(file, key) {
+    const ext = file.name?.match(/\.[a-z]+$/i)?.[0].toLowerCase();
+    const url = URL.parse(file.url);
+    if (!formats.has(ext) || (file.contentType && file.contentType.split(';')[0] !== formats.get(ext))
+        || url?.origin !== 'https://cdn.discordapp.com' || url.username || url.password
+        || !/^\/(?:ephemeral-)?attachments\//.test(url.pathname)
+        || !Number.isSafeInteger(file.size) || file.size <= 0) return null;
+    return { url: file.url, name: key + ext, size: file.size };
+}
+
 export function readImages(submitted, state) {
     const { fields } = submitted;
     const clear = fields.fields.has('clear_images') ? fields.getStringSelectValues('clear_images') ?? [] : [];
@@ -48,17 +57,14 @@ export function readImages(submitted, state) {
         const file = fields.getUploadedFiles(key + '_upload')?.first();
         const link = fields.getTextInputValue(key + '_url').trim();
         if (file) {
-            const ext = file.name?.match(/\.[a-z]+$/i)?.[0].toLowerCase();
-            const url = URL.parse(file.url);
-            if (!formats.has(ext) || (file.contentType && file.contentType.split(';')[0] !== formats.get(ext))
-                || url?.origin !== 'https://cdn.discordapp.com' || !/^\/(?:ephemeral-)?attachments\//.test(url.pathname)
-                || !Number.isSafeInteger(file.size) || file.size <= 0) {
+            const upload = discordImageUpload(file, key);
+            if (!upload) {
                 return { error: `Choose a PNG, JPEG, GIF or WebP file for the ${label.toLowerCase()}.` };
             }
             if (file.size > submitted.attachmentSizeLimit) {
                 return { error: `The ${label.toLowerCase()} exceeds the file upload limit. Choose a smaller file.` };
             }
-            images[key] = { url: file.url, name: key + ext, size: file.size };
+            images[key] = upload;
         } else if (link) {
             if (!['https:', 'http:'].includes(URL.parse(link)?.protocol)) {
                 return { error: `Enter a public http or https link for the ${label.toLowerCase()}.` };

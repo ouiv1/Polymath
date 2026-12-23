@@ -87,6 +87,7 @@ export async function createInitialHelpMenu(client) {
                 value: [
                     'Join voice and use `/play` with a title or link.',
                     'See what’s next with `/queue` or pause with `/music pause`.',
+                    '`/reminder set` schedules a message with an optional member or role ping and image. Try `time:1h30m`.',
                 ].join('\n'),
                 inline: false,
             },

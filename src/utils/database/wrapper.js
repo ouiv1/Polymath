@@ -66,6 +66,10 @@ class DatabaseWrapper {
         return this.db.getSecurityLocks();
     }
 
+    async getReminderSummaries(guildId, ownerId) {
+        return this.db.getReminderSummaries(guildId, ownerId);
+    }
+
     async set(key, value, ttl = null) {
         if (this.useFallback) {
             logger.debug(`[DEGRADED] Writing to memory: ${key}`);

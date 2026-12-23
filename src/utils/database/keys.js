@@ -6,6 +6,10 @@
 export const getGuildConfigKey = (guildId) => `guild:${guildId}:config`;
 export const getVideoSignupPrefix = guildId => `guild:${guildId}:video_signup:`;
 export const getVideoSignupKey = (guildId, messageId) => getVideoSignupPrefix(guildId) + messageId;
+export const REMINDER_PREFIX = 'reminder:';
+export const getReminderPrefix = (guildId, ownerId) => `${REMINDER_PREFIX}${guildId}:${ownerId}:`;
+// Keep deadlines in keys so polling never loads future messages or image data.
+export const getReminderKey = ({ guildId, ownerId, dueAt, id }) => getReminderPrefix(guildId, ownerId) + dueAt + ':' + id;
 export const EMBED_COLOR_PREFIX = 'embedColors:';
 export const getEmbedColorsKey = guildId => EMBED_COLOR_PREFIX + guildId;
 export const getGuildBirthdaysKey = (guildId) => `guild:${guildId}:birthdays`;

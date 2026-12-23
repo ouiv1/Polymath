@@ -1,11 +1,20 @@
 // memoryStorage.js
 
 import { logger } from './logger.js';
+import { getReminderPrefix } from './database/keys.js';
 
 class MemoryStorage {
     constructor() {
         this.data = new Map();
         this.expirationTimes = new Map();
+    }
+
+    async getReminderSummaries(guildId, ownerId) {
+        const keys = await this.list(getReminderPrefix(guildId, ownerId));
+        return keys.filter(key => this.data.has(key)).map(key => {
+            const { imageData, ...summary } = this.data.get(key);
+            return summary;
+        });
     }
 
     async get(key, defaultValue = null) {

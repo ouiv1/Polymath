@@ -6,6 +6,7 @@ import { logger } from './logger.js';
 import { assertAllowlistedIdentifier, quoteIdentifier } from './sqlIdentifiers.js';
 import {
     canonicalizeKey,
+    getReminderPrefix,
     getLegacyVariantsForCanonical,
 } from './database/keys.js';
 import {
@@ -386,6 +387,16 @@ class PostgreSQLDatabase {
     async getSecurityLocks() {
         if (!this.isAvailable()) throw new Error('Lock storage unavailable');
         return this._getTempValue('security:locked_guilds', []);
+    }
+
+    // Autocomplete can run on every keystroke. Don't transfer uploaded files.
+    async getReminderSummaries(guildId, ownerId) {
+        const result = await this.pool.query(
+            `SELECT value - 'imageData' AS summary FROM ${pgConfig.tables.temp_data}
+             WHERE key LIKE $1 AND (expires_at IS NULL OR expires_at > NOW())`,
+            [getReminderPrefix(guildId, ownerId) + '%'],
+        );
+        return result.rows.map(row => row.summary);
     }
 
     async get(key, defaultValue = null) {

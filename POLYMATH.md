@@ -49,6 +49,19 @@ Locking pauses new commands, buttons and forms, automatic role assignments and a
 - `/polymath guard identify` shows the account age and [Discord bot flag](https://docs.discord.com/developers/resources/user). A standard account can still be automated. Join logs label bots separately.
 - Existing `/ban`, `/kick`, `/timeout`, `/warn` and `/cases` remain available. Use `/polymath role give` or `/polymath role take` with a member, role and optional reason. The caller needs Manage Roles. Both the caller and bot must outrank the target and role. Managed, staff and other sensitive roles are blocked.
 
+### Reminders
+
+Run `/reminder set time:30m message:Start practice` to ping yourself in the current channel in half an hour. Only you see the confirmation. Everyone who can see the channel can read the reminder when it arrives.
+
+- **Time** accepts delays like `20s`, `1h30m` or `1w 2d`, a date like `2028-03-15 18:00` (UTC), an explicit offset like `2028-03-15T18:00-04:00`, a Discord timestamp or Unix seconds. The confirmation shows your local time.
+- **Audience** defaults to you. Choose a `user`, a `role`, or `no_ping:true`. Only the selected target can be pinged. Mentions in the message text are silent. You and Polymath must both be able to mention the role. The everyone role is blocked.
+- **Channel** can be any text or announcement channel in the server where you and Polymath can post. Polymath needs Embed Links. If you include an image, you need Embed Links too.
+- **Image** accepts one PNG, JPEG, GIF or WebP upload up to 2 MiB if you and Polymath have Attach Files. Alternatively, use `image_url` for a public HTTPS link that will still work at delivery time.
+
+Use `/reminder list` to see your pending reminders privately. In `/reminder cancel`, search by message or paste the ID. You can have 10 pending reminders per server. Each runs once. Cancelling or using `/wipedata` removes your queued messages and uploads.
+
+Polymath checks every five seconds. PostgreSQL keeps reminders across restarts. A security lock pauses delivery, and overdue reminders expire after seven days. Polymath checks permissions again at delivery and drops reminders if access was revoked or the command was disabled. Temporary delivery failures get up to two retries, 30 seconds apart.
+
 ### Embed colors
 
 With **Manage Server**, run `/polymath colors set` and pick a preset or enter six hex digits with or without `#`. The bot shows a private preview and saves the change for this server. Use the optional **target** field to search for a command, category or automated feature.

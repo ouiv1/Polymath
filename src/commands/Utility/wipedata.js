@@ -19,6 +19,7 @@ export default {
             `• 🎒 Inventory items\n` +
             `• 🛍️ Shop purchases\n` +
             `• 🎂 Birthday information\n` +
+            `• ⏰ Your pending reminders and their images\n` +
             `• 🔢 Counter data\n` +
             `• 📋 All other personal data\n\n` +
             `**This cannot be undone. Are you absolutely sure?**`;

@@ -3,6 +3,7 @@ import { InteractionHelper } from '../utils/interactionHelper.js';
 import { MessageFlags } from 'discord.js';
 import { logger } from '../utils/logger.js';
 import { withdrawVideoSignups } from '../services/videoSignups.js';
+import { cancelReminders } from '../services/reminderService.js';
 
 import { replyUserError, ErrorTypes } from '../utils/errorHandler.js';
 import {
@@ -56,6 +57,11 @@ const wipedataConfirmHandler = {
 
       let deletedCount = 0;
       const deleteErrors = [];
+      try {
+        deletedCount += await cancelReminders(client.db, guildId, userId);
+      } catch {
+        deleteErrors.push('reminders');
+      }
       try {
         deletedCount += await withdrawVideoSignups(client, guildId, userId);
       } catch {
@@ -119,9 +125,10 @@ const wipedataConfirmHandler = {
         logger.warn('Could not perform prefix search on database:', error);
       }
 
-      if (deleteErrors.includes('video signups')) {
+      const incomplete = deleteErrors.filter(type => ['reminders', 'video signups'].includes(type));
+      if (incomplete.length) {
         return await interaction.editReply({
-          content: 'I couldn’t remove all video signups. Try again or use Leave on the signup posts.',
+          content: `I couldn’t remove all your ${incomplete.join(' and ')}. Please try again.`,
           embeds: [], components: [],
         });
       }
