@@ -1,5 +1,5 @@
 import { SlashCommandBuilder, PermissionFlagsBits, ChannelType, MessageFlags } from 'discord.js';
-import { loggingReport } from '../../services/loggingHealth.js';
+import { loggingReport, recentAudit } from '../../services/loggingHealth.js';
 import { logger } from '../../utils/logger.js';
 import { InteractionHelper } from '../../utils/interactionHelper.js';
 
@@ -62,8 +62,16 @@ export default {
             const subcommand = interaction.options.getSubcommand();
             if (subcommand === 'check') {
                 if (interaction._isPrefixCommand) return interaction.reply('Use `/logging check` for private diagnostics.');
-                return await InteractionHelper.safeReply(interaction, {
-                    content: loggingReport(interaction, config), flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] },
+                if (!await InteractionHelper.safeDefer(interaction, { flags: MessageFlags.Ephemeral })) return;
+                let content = loggingReport(interaction, config);
+                const audit = config.logging?.channels?.audit;
+                const channel = interaction.guild.channels.cache.get(audit);
+                if (config.logging?.enabled && channel?.type === ChannelType.GuildText &&
+                    channel.permissionsFor(interaction.member)?.has(['ViewChannel', 'ReadMessageHistory'])) {
+                    content += '\n' + await recentAudit(interaction.guild, audit).catch(() => 'History unavailable');
+                }
+                return await InteractionHelper.safeEditReply(interaction, {
+                    content, allowedMentions: { parse: [] },
                 });
             }
 
