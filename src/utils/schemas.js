@@ -23,11 +23,13 @@ export const LoggingConfigSchema = z
     enabled: z.boolean().default(false),
     channels: LoggingChannelsSchema.optional(),
     ignore: LogIgnoreSchema.optional(),
-    enabledEvents: z.record(z.boolean()).default({}),
+    enabledEvents: z.record(z.string(), z.boolean()).default({}),
+    deletedText: z.boolean().default(false),
+    deletedImages: z.boolean().default(false),
     // legacy flat fields — accepted on parse, stripped on normalize
     channelId: z.string().nullable().optional(),
   })
-  .default({ enabled: false, enabledEvents: {} });
+  .default({ enabled: false, enabledEvents: {}, deletedText: false, deletedImages: false });
 
 const TicketLoggingSchema = z
   .object({

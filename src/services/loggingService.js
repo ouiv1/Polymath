@@ -35,6 +35,9 @@ const EVENT_TYPES = {
   MESSAGE_DELETE: 'message.delete',
   MESSAGE_EDIT: 'message.edit',
   MESSAGE_BULK_DELETE: 'message.bulkdelete',
+  VOICE_JOIN: 'voice.join',
+  VOICE_LEAVE: 'voice.leave',
+  VOICE_MOVE: 'voice.move',
 
   ROLE_CREATE: 'role.create',
   ROLE_DELETE: 'role.delete',
@@ -83,6 +86,9 @@ const EVENT_COLORS = {
   'message.delete': 0x8b0000,
   'message.edit': 0xFFA500,
   'message.bulkdelete': 0xFF0000,
+  'voice.join': 0x2ecc71,
+  'voice.leave': 0xe74c3c,
+  'voice.move': 0x3498db,
   'role.create': 0x2ecc71,
   'role.delete': 0xe74c3c,
   'role.update': 0x3498db,
@@ -124,6 +130,9 @@ const EVENT_ICONS = {
   'message.delete': '❌',
   'message.edit': '✏️',
   'message.bulkdelete': '🗑️',
+  'voice.join': '🔊',
+  'voice.leave': '🔇',
+  'voice.move': '↔️',
   'role.create': '➕',
   'role.delete': '➖',
   'role.update': '🔄',
@@ -199,6 +208,12 @@ function getLogChannelForEvent(config, eventType, overrideChannelId = null) {
   return resolveLogChannel(config, destination);
 }
 
+export function isPrivateAudit(channel) {
+  const everyone = channel?.guild?.roles?.everyone;
+  return channel?.type === ChannelType.GuildText && !!everyone &&
+    channel.permissionsFor(everyone)?.has('ViewChannel') === false;
+}
+
 export async function logEvent({
   client,
   guildId,
@@ -207,6 +222,7 @@ export async function logEvent({
   attachments = [],
   content = null,
   channelId: overrideChannelId = null,
+  prepare = null,
 }) {
   try {
     const guild = client.guilds.cache.get(guildId) ||
@@ -223,7 +239,8 @@ export async function logEvent({
     if (data?.userId && ignore.users?.includes(data.userId)) {
       return null;
     }
-    if (data?.channelId && ignore.channels?.includes(data.channelId)) {
+    if ((data?.channelId && ignore.channels?.includes(data.channelId)) ||
+        data?.channelIds?.some(id => ignore.channels?.includes(id))) {
       return null;
     }
 
@@ -250,9 +267,16 @@ export async function logEvent({
       return null;
     }
 
+    if (prepare) {
+      const prepared = prepare({ config, channel, permissions, ignore, logChannelId });
+      if (!prepared) return null;
+      data = prepared.data;
+      attachments = prepared.attachments;
+    }
     const embed = createLogEmbed(guild, eventType, data);
 
     const messageOptions = { embeds: [targetEmbed(embed, 'logging')] };
+    if (prepare) messageOptions.allowedMentions = { parse: [] };
     if (content) {
       messageOptions.content = content;
     }
@@ -260,7 +284,13 @@ export async function logEvent({
       messageOptions.files = attachments;
     }
 
-    const sent = await channel.send(messageOptions);
+    let sent;
+    try {
+      sent = await channel.send(messageOptions);
+    } catch (error) {
+      if (!prepare || !attachments.length || ![400, 403, 413].includes(error.status)) throw error;
+      sent = await channel.send({ ...messageOptions, files: [], content: 'Discord rejected the image upload. Only the audit details are available.' });
+    }
     logger.info(`Event logged: ${eventType} in guild ${guildId}`);
     return sent;
   } catch (error) {

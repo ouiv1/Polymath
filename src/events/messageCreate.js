@@ -1,4 +1,5 @@
 import { Events } from 'discord.js';
+import { rememberImages } from '../services/deletedImageCache.js';
 import { logger } from '../utils/logger.js';
 import { guardMessage } from '../services/moderation/guardService.js';
 import { getLevelingConfig, getUserLevelData } from '../services/leveling/leveling.js';
@@ -28,6 +29,9 @@ export default {
   name: Events.MessageCreate,
   async execute(message, client) {
     try {
+      if (message.guild && message.attachments?.size) {
+        void rememberImages(message).catch(() => logger.warn('Could not cache audit images'));
+      }
       if (message.author.bot || !message.guild) return;
       if (await guardMessage(message).catch(error => {
         logger.warn('Message guard failed', error);

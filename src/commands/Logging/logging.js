@@ -4,6 +4,7 @@ import { InteractionHelper } from '../../utils/interactionHelper.js';
 
 import dashboard from './modules/logging_dashboard.js';
 import channel from './modules/logging_channel.js';
+import deleted from './modules/logging_deleted.js';
 
 import { replyUserError, ErrorTypes } from '../../utils/errorHandler.js';
 export default {
@@ -45,11 +46,22 @@ export default {
                         .setDescription('Set to True to clear this log channel.')
                         .setRequired(false),
                 ),
-        ),
+        )
+        .addSubcommand(subcommand => subcommand
+            .setName('deleted')
+            .setDescription('Check or change deleted message previews in a private audit channel.')
+            .addBooleanOption(option => option.setName('text')
+                .setDescription('Show redacted excerpts of deleted messages.'))
+            .addBooleanOption(option => option.setName('images')
+                .setDescription('Cache recent image uploads for 10 minutes and post copies when deleted.'))),
 
     async execute(interaction, config, client) {
         try {
             const subcommand = interaction.options.getSubcommand();
+
+            if (subcommand === 'deleted') {
+                return await deleted.execute(interaction, config, client);
+            }
 
             if (subcommand === 'dashboard') {
                 return await dashboard.execute(interaction, config, client);

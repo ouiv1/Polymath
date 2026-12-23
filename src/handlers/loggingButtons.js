@@ -167,7 +167,7 @@ async function handleAddFilterModal(interaction) {
       .setPlaceholder('Select a channel to ignore…')
       .setMinValues(1)
       .setMaxValues(1)
-      .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement, ChannelType.GuildVoice);
+      .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement, ChannelType.GuildVoice, ChannelType.GuildStageVoice);
 
     const channelLabel = new LabelBuilder()
       .setLabel('Channel to Ignore')

@@ -57,6 +57,10 @@ export function sanitizeLogInfo(info) {
 
 export function auditExcerpt(content, maxLength) {
   if (process.env.LOG_MESSAGE_CONTENT !== 'true') return null;
+  return redactedExcerpt(content, maxLength);
+}
+
+export function redactedExcerpt(content, maxLength) {
   const text = redact(content || '*(empty message)*', configuredSecrets());
   return text.length > maxLength ? text.slice(0, maxLength - 3) + '...' : text;
 }

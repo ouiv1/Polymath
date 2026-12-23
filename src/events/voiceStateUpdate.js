@@ -1,4 +1,6 @@
-import { ChannelType, PermissionFlagsBits } from 'discord.js';
+import { ChannelType, PermissionFlagsBits, escapeMarkdown } from 'discord.js';
+import { EVENT_TYPES, logEvent } from '../services/loggingService.js';
+import { formatLogLine } from '../utils/logging/logEmbeds.js';
 import {
     getJoinToCreateConfig, 
     registerTemporaryChannel, 
@@ -19,10 +21,36 @@ const MAX_CHANNEL_NAME_LENGTH = 100;
 const FALLBACK_CHANNEL_NAME = 'Voice Room';
 const MAX_TRACKED_COOLDOWNS = 10000;
 
+function logVoiceChange(client, oldState, newState) {
+    const from = oldState.channelId ?? oldState.channel?.id;
+    const to = newState.channelId ?? newState.channel?.id;
+    if (from === to || (!from && !to)) return;
+
+    const userId = newState.id ?? oldState.id ?? newState.member?.id ?? oldState.member?.id;
+    if (!userId) return;
+    const user = newState.member?.user ?? oldState.member?.user ?? client.users?.cache.get(userId);
+    const kind = user ? (user.bot ? 'Bot' : 'Member') : 'Account';
+    const name = user?.username ? escapeMarkdown(user.username) + ' ' : '';
+    const [eventType, title] = !from ? [EVENT_TYPES.VOICE_JOIN, 'Joined voice channel']
+        : !to ? [EVENT_TYPES.VOICE_LEAVE, 'Left voice channel']
+            : [EVENT_TYPES.VOICE_MOVE, 'Moved between voice channels'];
+    // Keep the name and ID readable after a temporary voice room is removed.
+    const room = (channel, id) => `${channel?.name ? escapeMarkdown(channel.name) + ' ' : ''}<#${id}> (\`${id}\`)`;
+    const lines = [formatLogLine(kind, `${name}<@${userId}> (\`${userId}\`)`)];
+    if (from) lines.push(formatLogLine(to ? 'From' : 'Channel', room(oldState.channel, from)));
+    if (to) lines.push(formatLogLine(from ? 'To' : 'Channel', room(newState.channel, to)));
+    return logEvent({
+        client, guildId: newState.guild.id, eventType,
+        data: { title, lines, userId, channelId: to ?? from, channelIds: [from, to].filter(Boolean) },
+    });
+}
+
 export default {
     name: 'voiceStateUpdate',
     async execute(oldState, newState, client) {
-        if (newState.member.user.bot) return;
+        // Audit bots too, without delaying join-to-create while Discord sends the log.
+        const audit = logVoiceChange(client, oldState, newState);
+        if (!newState.member?.user || newState.member.user.bot) return audit;
 
         const guildId = newState.guild.id;
         const userId = newState.member.id;
@@ -33,7 +61,7 @@ export default {
             const config = await getJoinToCreateConfig(client, guildId);
 
             if (!config.enabled || config.triggerChannels.length === 0) {
-                return;
+                return audit;
             }
 
             if (!oldState.channel && newState.channel) {
@@ -290,6 +318,7 @@ userLimit: userLimit === 0 ? undefined : userLimit,
                 logger.error('Music voice state handler error:', error);
             });
         }
+        return audit;
     }
 };
 

@@ -21,6 +21,7 @@ const EVENT_TYPES_BY_CATEGORY = Object.values(EVENT_TYPES).reduce((accumulator, 
 export const DASHBOARD_CATEGORIES = [
   'moderation',
   'message',
+  'voice',
   'role',
   'member',
   'leveling',
@@ -34,6 +35,7 @@ export const DASHBOARD_CATEGORIES = [
 const DASHBOARD_CATEGORY_EMOJIS = {
   moderation: '🔨',
   message: '✉️',
+  voice: '🔊',
   role: '🏷️',
   member: '👥',
   leveling: '📈',
@@ -47,6 +49,7 @@ const DASHBOARD_CATEGORY_EMOJIS = {
 export const DASHBOARD_CATEGORY_LABELS = {
   moderation: 'Moderation',
   message: 'Messages',
+  voice: 'Voice',
   role: 'Roles',
   member: 'Members',
   leveling: 'Leveling',
@@ -96,7 +99,7 @@ export function createLoggingMainMenuSelect() {
       .addOptions(
         new StringSelectMenuOptionBuilder()
           .setLabel('Set Audit Log Channel')
-          .setDescription('Moderation, messages, members, roles, etc.')
+          .setDescription('Moderation, messages, voice, members, roles, etc.')
           .setValue('set:audit')
           .setEmoji('🧾'),
         new StringSelectMenuOptionBuilder()

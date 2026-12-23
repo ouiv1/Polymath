@@ -4,9 +4,7 @@ import { logger } from '../utils/logger.js';
 import { getReactionRoleMessage, deleteReactionRoleMessage } from '../services/reactionRoleService.js';
 import { deleteVideoSignup } from '../services/videoSignups.js';
 import { formatLogLine } from '../utils/logging/logEmbeds.js';
-import { auditExcerpt } from '../utils/logPrivacy.js';
-
-const MAX_LOGGED_MESSAGE_CONTENT_LENGTH = 1024;
+import { auditDeletions } from '../services/deletionAudit.js';
 
 export async function cleanupDeletedVideoSignup(message) {
   const { client, author, guild, components } = message;
@@ -67,36 +65,7 @@ export default {
         logger.warn(`Failed to clean up reaction role data for deleted message ${message.id}:`, reactionRoleCleanupError);
       }
 
-      if (message.author?.bot) return;
-
-      const metaLines = [
-        formatLogLine('Channel', message.channel ? `${message.channel.name} ${message.channel.toString()}` : 'Unknown'),
-        formatLogLine('Message ID', `\`${message.id}\``),
-        formatLogLine('Message author', message.author ? message.author.toString() : 'Unknown'),
-        formatLogLine('Message created', `<t:${Math.floor(message.createdTimestamp / 1000)}:R>`),
-      ];
-
-      const includeContent = process.env.LOG_MESSAGE_CONTENT === 'true';
-      const messageBody = includeContent && message.content
-        ? auditExcerpt(message.content, MAX_LOGGED_MESSAGE_CONTENT_LENGTH) : null;
-      if (includeContent && message.attachments?.size > 0) {
-        metaLines.push(formatLogLine('Attachments', String(message.attachments.size)));
-      }
-
-      await logEvent({
-        client: message.client,
-        guildId: message.guild.id,
-        eventType: EVENT_TYPES.MESSAGE_DELETE,
-        data: {
-          title: 'Message deleted',
-          lines: metaLines,
-          quoted: true,
-          section: messageBody ? { title: 'Message', body: messageBody } : null,
-          userId: message.author?.id,
-          channelId: message.channel.id,
-        }
-      });
-
+      await auditDeletions([message]);
     } catch (error) {
       logger.error('Error in messageDelete event:', error);
     }

@@ -31,6 +31,20 @@ For local Compose, set a unique `POSTGRES_PASSWORD` in the ignored environment f
 4. Run `/logging channel` with **Audit** and a private staff channel. In `/logging dashboard`, enable logging and the moderation, member and role events you want.
 5. Check `/polymath guard status` for settings and audit destination. New configurations default to **Log only** for both options. Previously saved values still apply. Set `botalerts` to true in `/polymath guard setup` for a summary of sensitive permissions when a bot joins.
 
+### Deleted messages, images and voice activity
+
+1. Pick a staff-only text channel with `/logging channel destination:Audit channel:#staff-logs`. Hide it from @everyone and review which roles can read it. Give Polymath View Channel, Send Messages, Embed Links and Attach Files.
+2. Open `/logging dashboard` → **Event Categories**. Enable **Messages** for deletions, **Moderation** for purge actions and **Voice** for joins, moves and leaves by bots and members. Voice events record account, channel and time without recording audio. Ignoring either channel suppresses a move.
+3. Run `/logging deleted text:true images:true` to opt in to previews. Omit both options to check settings. Use `text:false images:false` to turn them off. The existing global `LOG_MESSAGE_CONTENT=true` override still enables excerpts for edits and individual member deletions. Tell members what the server logs and limit access to staff.
+
+Deleted posts show the original author when available. Discord's deletion event does not identify who deleted the post. Polymath records the moderator for its own purges. Uncached messages can have only IDs and timestamps. Text excerpts redact links and common secrets. Image previews require a private audit channel and use a temporary memory cache of up to three PNG, JPEG, GIF or WebP uploads per message, each at most 2 MiB. The cache lasts up to ten minutes and can evict earlier at 500 messages or 32 MiB. Restarting clears it. External links, age-restricted channels and ephemeral uploads are excluded from image capture. Posted audit copies stay until removed from Discord.
+
+### Purge messages
+
+Use `/purge message:<message link or ID>` for one post in the current channel. For several, try `/purge amount:10 type:images preview:true`. Preview shows the count and up to five links without deleting anything. Run again without preview to delete current matches. The selection is recalculated each time.
+
+Bulk purge searches the latest 100 messages for up to 100 matches less than 14 days old. Combine `user`, `contains` and `type` to narrow the selection. Types include bots, members, images, attachments and links. Pinned messages are skipped. Both you and Polymath need View Channel, Read Message History and Manage Messages.
+
 ### Emergency controls
 
 Only the Discord server owner can use `/polymath security lock`, `/polymath security status` and `/polymath security unlock`. The owner can recover even if the Community command category is disabled inside the bot. Keep the owner able to run slash commands in Discord.

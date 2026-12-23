@@ -1,4 +1,5 @@
 import { Events } from 'discord.js';
+import { rememberImages } from '../services/deletedImageCache.js';
 import { logEvent, EVENT_TYPES } from '../services/loggingService.js';
 import { logger } from '../utils/logger.js';
 import { formatLogLine } from '../utils/logging/logEmbeds.js';
@@ -12,7 +13,12 @@ export default {
 
   async execute(oldMessage, newMessage) {
     try {
-      if (!newMessage.guild || newMessage.author?.bot) return;
+      if (!newMessage.guild || newMessage.partial) return;
+      if (oldMessage?.attachments?.size !== newMessage.attachments?.size ||
+          [...(newMessage.attachments?.keys() ?? [])].some(id => !oldMessage?.attachments?.has(id))) {
+        void rememberImages(newMessage).catch(() => logger.warn('Could not refresh audit images'));
+      }
+      if (newMessage.author?.bot || !oldMessage || oldMessage.partial) return;
 
       if (oldMessage.content === newMessage.content) return;
 

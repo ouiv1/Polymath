@@ -106,6 +106,8 @@ export async function createInitialHelpMenu(client) {
                 name: 'Night watch',
                 value: [
                     'Start with `/configwizard` and `/logging dashboard`.',
+                    'Use `/logging deleted` for private deletion previews. Toggle **Voice** in the logging dashboard.',
+                    'Use `/purge message` with a message link or `/purge amount` with filters. Set `preview:true` to check first.',
                     '`/polymath guard setup` controls spam and raid protection.',
                     'Server owners can pause Polymath with `/polymath security lock`.',
                     '`/commands dashboard` manages command access.',

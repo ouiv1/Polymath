@@ -1,5 +1,5 @@
 ﻿import 'dotenv/config';
-import { Collection, GatewayIntentBits } from 'discord.js';
+import { Collection, GatewayIntentBits, Partials } from 'discord.js';
 import { ProtectedClient } from './services/securityLock.js';
 import { restoreEmbedColors } from './services/embedColors.js';
 import { REST } from '@discordjs/rest';
@@ -23,6 +23,7 @@ class TitanBot extends ProtectedClient {
   constructor() {
     super({
       allowedMentions: { parse: ['users'], repliedUser: false },
+      partials: [Partials.Message],
       intents: [
         
         GatewayIntentBits.Guilds,                        

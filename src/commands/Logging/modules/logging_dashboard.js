@@ -82,6 +82,15 @@ export async function buildLoggingDashboardView(interaction, client) {
         inline: false,
       },
       {
+        name: 'Deleted message previews',
+        value: [
+          `Text · ${process.env.LOG_MESSAGE_CONTENT === 'true' ? 'Global override' : guildConfig.logging?.deletedText ? 'On' : 'Off'}`,
+          `Images · ${guildConfig.logging?.deletedImages ? 'On' : 'Off'}`,
+          'Use `/logging deleted` to check access and change these settings.',
+        ].join('\n'),
+        inline: false,
+      },
+      {
         name: 'Ticket Channels (read-only)',
         value: [
           `**Ticket Logs:** ${lifecycleChannel}`,
