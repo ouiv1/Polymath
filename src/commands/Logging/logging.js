@@ -1,4 +1,5 @@
-import { SlashCommandBuilder, PermissionFlagsBits, ChannelType } from 'discord.js';
+import { SlashCommandBuilder, PermissionFlagsBits, ChannelType, MessageFlags } from 'discord.js';
+import { loggingReport } from '../../services/loggingHealth.js';
 import { logger } from '../../utils/logger.js';
 import { InteractionHelper } from '../../utils/interactionHelper.js';
 
@@ -13,6 +14,7 @@ export default {
         .setDescription('Manage server logging — channels, filters, and event categories.')
         .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
         .setDMPermission(false)
+        .addSubcommand(sub => sub.setName('check').setDescription('Privately check audit delivery, permissions and filters in this channel.'))
         .addSubcommand((subcommand) =>
             subcommand
                 .setName('dashboard')
@@ -58,6 +60,12 @@ export default {
     async execute(interaction, config, client) {
         try {
             const subcommand = interaction.options.getSubcommand();
+            if (subcommand === 'check') {
+                if (interaction._isPrefixCommand) return interaction.reply('Use `/logging check` for private diagnostics.');
+                return await InteractionHelper.safeReply(interaction, {
+                    content: loggingReport(interaction, config), flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] },
+                });
+            }
 
             if (subcommand === 'deleted') {
                 return await deleted.execute(interaction, config, client);

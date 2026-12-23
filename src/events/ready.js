@@ -1,4 +1,5 @@
 import { Events } from "discord.js";
+import { loggingHealth } from '../services/loggingHealth.js';
 import { logger, startupLog } from "../utils/logger.js";
 import config from "../config/application.js";
 import { reconcileTicketPanels, reconcileVerificationPanels, reconcileReactionRolePanelHealth } from "../services/panelHealthService.js";
@@ -16,6 +17,8 @@ export default {
       startupLog(`Ready! Logged in as ${client.user.tag}`);
       startupLog(`Serving ${client.guilds.cache.size} guild(s)`);
       startupLog(`Loaded ${client.commands.size} commands`);
+      void loggingHealth(client).then(summary => startupLog('Audit health · ' + summary))
+        .catch(() => logger.warn('Audit health check unavailable'));
 
       if (client.config?.features?.music) {
         initRiffyAfterReady(client);

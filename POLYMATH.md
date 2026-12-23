@@ -33,6 +33,8 @@ For local Compose, set a unique `POSTGRES_PASSWORD` in the ignored environment f
 
 ### Deleted messages, images and voice activity
 
+If logs are missing, run `/logging check` in the channel where an event happened. It privately checks the saved destination, permissions, enabled event counts and ignore filters. Deletions inside the audit channel are skipped to prevent loops.
+
 1. Pick a staff-only text channel with `/logging channel destination:Audit channel:#staff-logs`. Hide it from @everyone and review which roles can read it. Give Polymath View Channel, Send Messages, Embed Links and Attach Files.
 2. Open `/logging dashboard` → **Event Categories**. Enable **Messages** for deletions, **Moderation** for purge actions and **Voice** for joins, moves and leaves by bots and members. Voice events record account, channel and time without recording audio. Ignoring either channel suppresses a move.
 3. Run `/logging deleted text:true images:true` to opt in to previews. Omit both options to check settings. Use `text:false images:false` to turn them off. The existing global `LOG_MESSAGE_CONTENT=true` override still enables excerpts for edits and individual member deletions. Tell members what the server logs and limit access to staff.

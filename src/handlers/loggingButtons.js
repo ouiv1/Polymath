@@ -26,12 +26,20 @@ import {
   buildLoggingDashboardView,
   buildLoggingCategoriesView,
   buildLoggingFilterView,
+  getCategoryStatus,
   isCategoriesView,
   isFilterView,
   refreshDashboardMessage,
 } from '../commands/Logging/modules/logging_dashboard.js';
 
 const LOGGING_CATEGORIES = [...new Set(Object.values(EVENT_TYPES).map((eventType) => eventType.split('.')[0]))];
+
+function saveFailed(interaction) {
+  return interaction.reply({
+    content: 'I couldn’t save the logging settings. Please try again.',
+    flags: MessageFlags.Ephemeral,
+  });
+}
 
 const DESTINATION_LABELS = {
   audit: 'Audit Log',
@@ -116,15 +124,18 @@ async function handleToggle(interaction) {
   const onCategoriesView = isCategoriesView(interaction);
 
   if (eventType === 'audit_enabled') {
-    await setLoggingEnabled(interaction.client, interaction.guildId, !Boolean(status.enabled));
-  } else if (eventType === 'all') {
-    const newState = !Object.values(status.enabledEvents).every((v) => v !== false);
-    const allTypes = Object.values(EVENT_TYPES);
-    const categoryTypes = LOGGING_CATEGORIES.map((c) => `${c}.*`);
-    await toggleEventLogging(interaction.client, interaction.guildId, [...allTypes, ...categoryTypes], newState);
+    if (!await setLoggingEnabled(interaction.client, interaction.guildId, !status.enabled)) return saveFailed(interaction);
   } else {
-    const currentState = status.enabledEvents[eventType] !== false;
-    await toggleEventLogging(interaction.client, interaction.guildId, eventType, !currentState);
+    if (!status.enabled) {
+      return interaction.reply({
+        content: 'Turn on **Audit Logging** on the main dashboard before toggling categories.',
+        flags: MessageFlags.Ephemeral,
+      });
+    }
+    const categories = eventType === 'all' ? LOGGING_CATEGORIES : [eventType.split('.')[0]];
+    const allEnabled = categories.every(category => getCategoryStatus(status.enabledEvents, category, status.enabled));
+    const types = categories.map(category => `${category}.*`);
+    if (!await toggleEventLogging(interaction.client, interaction.guildId, types, !allEnabled)) return saveFailed(interaction);
   }
 
   if (onCategoriesView || (eventType !== 'audit_enabled' && eventType.includes('.*'))) {
@@ -202,7 +213,9 @@ async function handleAddFilterModal(interaction) {
       });
     }
 
-    await updateIgnoreList(interaction.client, interaction.guildId, { action: 'add', type: filterType, id });
+    if (!await updateIgnoreList(interaction.client, interaction.guildId, { action: 'add', type: filterType, id })) {
+      return saveFailed(modalSubmission);
+    }
 
     await modalSubmission.reply({
       embeds: [successEmbed('Filter Added', `${filterType === 'user' ? 'User' : 'Channel'} \`${id}\` will be ignored in audit logs.`)],
@@ -286,7 +299,9 @@ async function handleRemoveFilterModal(interaction) {
     }
 
     const [type, id] = entry.split(':');
-    await updateIgnoreList(interaction.client, interaction.guildId, { action: 'remove', type, id });
+    if (!await updateIgnoreList(interaction.client, interaction.guildId, { action: 'remove', type, id })) {
+      return saveFailed(modalSubmission);
+    }
 
     await modalSubmission.reply({
       embeds: [successEmbed('Filter Removed', `Removed ${type} \`${id}\` from the ignore list.`)],
@@ -313,7 +328,7 @@ async function showChannelModal(interaction, destination) {
     .setPlaceholder('Select a text channel…')
     .setMinValues(1)
     .setMaxValues(1)
-    .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
+    .addChannelTypes(ChannelType.GuildText)
     .setRequired(true);
 
   const channelLabel = new LabelBuilder()
@@ -338,9 +353,9 @@ async function showChannelModal(interaction, destination) {
     const channel = interaction.guild.channels.cache.get(channelId)
       ?? await interaction.guild.channels.fetch(channelId).catch(() => null);
 
-    if (!channel) {
+    if (channel?.type !== ChannelType.GuildText) {
       return modalSubmission.reply({
-        content: '❌ That channel could not be found.',
+        content: 'Choose an available text channel for logs.',
         flags: MessageFlags.Ephemeral,
       });
     }
@@ -353,7 +368,7 @@ async function showChannelModal(interaction, destination) {
       });
     }
 
-    await setLogChannel(interaction.client, interaction.guildId, destination, channel.id);
+    if (!await setLogChannel(interaction.client, interaction.guildId, destination, channel.id)) return saveFailed(modalSubmission);
 
     await modalSubmission.reply({
       embeds: [successEmbed('Channel Updated', `**${label}** logs will be sent to ${channel}.`)],
@@ -390,7 +405,7 @@ export async function handleLoggingMenuSelect(interaction) {
 
   if (value.startsWith('clear:')) {
     const destination = value.replace('clear:', '');
-    await setLogChannel(interaction.client, interaction.guildId, destination, null);
+    if (!await setLogChannel(interaction.client, interaction.guildId, destination, null)) return saveFailed(interaction);
     const { embed, components } = await buildLoggingDashboardView(interaction, interaction.client);
     return interaction.update({
       embeds: [embed],
