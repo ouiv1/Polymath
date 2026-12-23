@@ -5,6 +5,7 @@ import onCreate from '../src/events/messageCreate.js';
 import onDelete from '../src/events/messageDelete.js';
 import onBulkDelete from '../src/events/messageDeleteBulk.js';
 import { clearImages, rememberImages } from '../src/services/deletedImageCache.js';
+import { clearText } from '../src/services/deletedTextCache.js';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64');
 
@@ -19,6 +20,7 @@ function fixture(t) {
     };
     t.after(() => {
         clearImages(guild.id);
+        clearText(guild.id);
         if (previous === undefined) delete process.env.LOG_MESSAGE_CONTENT;
         else process.env.LOG_MESSAGE_CONTENT = previous;
     });
@@ -76,8 +78,9 @@ test('private audit opt-in copies a deleted bot upload alongside a redacted exce
     await onDelete.execute(entry);
     assert.equal(fetch.mock.callCount(), 1);
     assert.equal(sent.length, 1);
-    assert.match(sent[0].description, /Original 103/);
-    assert.doesNotMatch(sent[0].description, /example.org|hidden|sensitive.png/);
+    assert.match(sent[0].content, /> Original 103/);
+    assert.doesNotMatch(sent[0].content, /example.org|hidden|sensitive.png/);
+    assert.equal(sent[0].image.url, 'attachment://deletion-103-1.png');
     assert.deepEqual(sent[0].files, [{ name: 'deletion-103-1.png', attachment: png }]);
     assert.deepEqual(sent[0].allowedMentions, { parse: [] });
 });
@@ -98,6 +101,49 @@ test('ephemeral images are never downloaded or attached to a deletion log', asyn
     assert.ok(sent.every(log => !log.files?.length));
 });
 
+test('a partial deletion shows the cached quote, author, and images while keeping spoilers covered', async t => {
+    const { logging, message, sent } = fixture(t);
+    Object.assign(logging, { deletedText: true, deletedImages: true });
+    const entry = message('108', 'bot');
+    const image = entry.attachments.get('108');
+    entry.attachments.set('109', { ...image, id: '109' });
+    entry.attachments.set('110', { ...image, id: '110', spoiler: true });
+    await onCreate.execute(entry, entry.client);
+    await onDelete.execute({ ...entry, partial: true, author: null, content: null, attachments: new Map() });
+    const [log] = sent;
+    assert.match(log.content, /<@bot>\n> Original 108/);
+    assert.doesNotMatch(log.content, /hidden|example.org/);
+    assert.match(log.description, /Bot.*bot/);
+    assert.equal(log.image.url, 'attachment://deletion-108-1.png');
+    assert.equal(log.embeds[1].image.url, 'attachment://deletion-108-2.png');
+    assert.equal(log.embeds.length, 2);
+    assert.equal(log.files[2].name, 'SPOILER_deletion-108-3.png');
+});
+
+test('if Discord refuses the file, the fallback preserves text and drops every attachment reference', async t => {
+    const { logging, message, sent, audit } = fixture(t);
+    Object.assign(logging, { deletedText: true, deletedImages: true });
+    const entry = message('111');
+    await rememberImages(entry);
+    const send = audit.send;
+    audit.send = async payload => {
+        if (payload.files.length) throw Object.assign(new Error('Too large'), { status: 413 });
+        return send(payload);
+    };
+    await onDelete.execute(entry);
+    assert.match(sent[0].content, /Original 111.*\nDiscord rejected/);
+    assert.doesNotMatch(JSON.stringify(sent), /attachment:\/\//);
+});
+
+test('missing cached images and uncached text have explicit explanations', async t => {
+    const { logging, message, sent } = fixture(t);
+    Object.assign(logging, { deletedText: true, deletedImages: true });
+    await onDelete.execute(message('112'));
+    await onDelete.execute({ ...message('113'), partial: true, author: null, content: null, attachments: new Map() });
+    assert.match(sent[0].content, /images were unavailable/);
+    assert.match(sent[1].content, /No cached text/);
+});
+
 test('bulk deletion paginates records and excludes ignored authors and their files', async t => {
     const { logging, message, sent, bulk } = fixture(t);
     Object.assign(logging, { deletedText: true, deletedImages: true });
@@ -108,7 +154,7 @@ test('bulk deletion paginates records and excludes ignored authors and their fil
     await bulk(entries);
     assert.equal(sent.length, 2);
     assert.ok(sent.every(log => log.title === 'Bulk message deletion' && log.description.length <= 4096));
-    const text = sent.map(log => log.description).join('\n');
+    const text = sent.map(log => log.description + '\n' + log.content).join('\n');
     assert.match(text, /Member/);
     assert.match(text, /Bot/);
     assert.doesNotMatch(text, /ignored|203|hidden/);
@@ -124,14 +170,14 @@ test('privacy and bot permission changes are enforced again at deletion time', a
     await rememberImages(first);
     everyone.add('ViewChannel');
     await onDelete.execute(first);
-    assert.doesNotMatch(sent[0].description, /Original/);
+    assert.doesNotMatch(JSON.stringify(sent[0]), /Original/);
     assert.ok(!sent[0].files?.length);
     everyone.remove('ViewChannel');
     const second = message('302');
     await rememberImages(second);
     bot.remove('AttachFiles');
     await onDelete.execute(second);
-    assert.match(sent[1].description, /Original 302/);
+    assert.match(sent[1].content, /Original 302/);
     assert.ok(!sent[1].files?.length);
     bot.remove('EmbedLinks');
     await onDelete.execute(message('303'));

@@ -272,6 +272,7 @@ export async function logEvent({
       if (!prepared) return null;
       data = prepared.data;
       attachments = prepared.attachments;
+      content = prepared.content;
     }
     const embed = createLogEmbed(guild, eventType, data);
 
@@ -282,6 +283,14 @@ export async function logEvent({
     }
     if (attachments.length > 0) {
       messageOptions.files = attachments;
+      if (prepare) {
+        // Spoiler uploads stay behind Discord's native click-to-reveal cover.
+        const inline = attachments.filter(file => !file.name.startsWith('SPOILER_'));
+        if (inline.length) embed.setImage('attachment://' + inline[0].name);
+        for (const file of inline.slice(1)) {
+          messageOptions.embeds.push({ image: { url: 'attachment://' + file.name } });
+        }
+      }
     }
 
     let sent;
@@ -289,7 +298,10 @@ export async function logEvent({
       sent = await channel.send(messageOptions);
     } catch (error) {
       if (!prepare || !attachments.length || ![400, 403, 413].includes(error.status)) throw error;
-      sent = await channel.send({ ...messageOptions, files: [], content: 'Discord rejected the image upload. Only the audit details are available.' });
+      sent = await channel.send({
+        ...messageOptions, files: [], embeds: [targetEmbed(createLogEmbed(guild, eventType, data), 'logging')],
+        content: [content, 'Discord rejected the image upload.'].filter(Boolean).join('\n'),
+      });
     }
     logger.info(`Event logged: ${eventType} in guild ${guildId}`);
     return sent;

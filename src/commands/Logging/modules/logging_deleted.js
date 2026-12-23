@@ -1,6 +1,7 @@
 import { MessageFlags, PermissionFlagsBits } from 'discord.js';
 import { patchGuildConfig } from '../../../services/config/guildConfig.js';
 import { clearImages } from '../../../services/deletedImageCache.js';
+import { clearText } from '../../../services/deletedTextCache.js';
 import { EVENT_TYPES, isEventEnabled, isPrivateAudit, resolveLogChannel } from '../../../services/loggingService.js';
 import { InteractionHelper } from '../../../utils/interactionHelper.js';
 
@@ -37,6 +38,7 @@ export default {
         if (Object.keys(patch).length) {
             logging = (await patchGuildConfig(client, interaction.guildId, { logging: patch })).logging;
             if (deletedImages === false) clearImages(interaction.guildId);
+            if (deletedText === false) clearText(interaction.guildId);
         }
         const globalText = process.env.LOG_MESSAGE_CONTENT === 'true';
         return reply([
@@ -45,7 +47,7 @@ export default {
             globalText && 'LOG_MESSAGE_CONTENT is enabled globally. Text excerpts stay on even if the server setting is off.',
             `Images · ${logging.deletedImages ? 'On' : 'Off'}`,
             ...problems,
-            'Use a staff-only audit channel. Up to 3 images per message, 2 MiB each, can be cached in memory for 10 minutes. Posted audit copies remain until deleted.',
+            'Use a staff-only audit channel. Redacted text and up to 3 images per message (2 MiB each) can be cached in memory for 10 minutes. Posted audit copies remain until deleted.',
         ].filter(Boolean).join('\n'));
     },
 };
