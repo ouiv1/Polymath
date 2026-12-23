@@ -34,11 +34,31 @@ export function inspectLogging(guild, config) {
   return { summary, audit, destination, categories };
 }
 
+// Inspect only the bot's own audit titles. Never store or log the message bodies.
+export async function recentAudit(guild, audit) {
+  const channel = guild.channels.cache.get(audit);
+  const me = guild.members.me;
+  if (!channel || !me || !channel.permissionsFor(me)?.has('ReadMessageHistory')) return 'History unavailable';
+  const messages = await channel.messages.fetch({ limit: 50, cache: false });
+  let voice = 0, deleted = 0;
+  for (const message of messages.values()) {
+    if (message.author?.id !== me.id) continue;
+    const title = message.embeds?.[0]?.title;
+    if (['Joined voice channel', 'Left voice channel', 'Moved between voice channels'].includes(title)) voice++;
+    if (['Message deleted', 'Bulk message deletion'].includes(title)) deleted++;
+  }
+  return `Last ${messages.size} posts · voice logs ${voice} · deletion logs ${deleted}`;
+}
+
 // Only capabilities and counts go to the host. No channel names, IDs or message data.
 export async function loggingHealth(client) {
   const counts = new Map();
   for (const guild of client.guilds.cache.values()) {
-    const { summary } = inspectLogging(guild, await getGuildConfig(client, guild.id));
+    const config = await getGuildConfig(client, guild.id);
+    let { summary, destination, audit } = inspectLogging(guild, config);
+    if (destination === 'ready' && config.logging.enabled && client.guilds.cache.size === 1) {
+      summary += ' · ' + await recentAudit(guild, audit).catch(() => 'History unavailable');
+    }
     counts.set(summary, (counts.get(summary) ?? 0) + 1);
   }
   const listeners = [Events.MessageDelete, Events.MessageBulkDelete, Events.VoiceStateUpdate]

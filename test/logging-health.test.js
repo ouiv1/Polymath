@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ChannelType, PermissionsBitField } from 'discord.js';
-import { inspectLogging, loggingReport, loggingHealth } from '../src/services/loggingHealth.js';
+import { inspectLogging, loggingReport, loggingHealth, recentAudit } from '../src/services/loggingHealth.js';
 
 function fixture() {
   const guild = { id: 'secret-guild', channels: { cache: new Map() }, roles: { everyone: {} }, members: { me: {} } };
@@ -26,6 +26,19 @@ test('audit health reports unavailable destinations, disabled switches and missi
   guild.channels.cache.clear();
   assert.equal(inspectLogging(guild, config).destination, 'unavailable');
   assert.match(inspectLogging(guild, {}).summary, /disabled · audit unset/);
+});
+
+test('history check counts only matching bot embeds and does not cache or expose posts', async () => {
+  const { guild, channel, perms } = fixture();
+  guild.members.me.id = 'bot';
+  assert.equal(await recentAudit(guild, 'secret-channel'), 'History unavailable');
+  perms.add('ReadMessageHistory');
+  channel.messages = { fetch: async options => {
+    assert.deepEqual(options, { limit: 50, cache: false });
+    return new Map(['Joined voice channel', 'Bulk message deletion', 'Message deleted', 'secret']
+      .map((title, i) => [i, { author: { id: i === 2 ? 'other' : 'bot' }, embeds: [{ title }] }]));
+  } };
+  assert.equal(await recentAudit(guild, 'secret-channel'), 'Last 4 posts · voice logs 1 · deletion logs 1');
 });
 
 test('private check identifies filters and the hosting summary excludes account and destination IDs', async () => {
