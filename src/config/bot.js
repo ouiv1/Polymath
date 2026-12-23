@@ -24,7 +24,7 @@ export const botConfig = {
     activities: [
       {
         name: "Polymath",
-        state: "🦇 Keeping watch after dark  •  /help",
+        state: "🦇 Waiting for Rell Seas  •  /help",
         type: 4,               // Custom
       },
     ],
