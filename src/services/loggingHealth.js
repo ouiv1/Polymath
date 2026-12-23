@@ -40,6 +40,30 @@ export async function recentAudit(guild, audit) {
   const me = guild.members.me;
   if (!channel || !me || !channel.permissionsFor(me)?.has('ReadMessageHistory')) return 'History unavailable';
   const messages = await channel.messages.fetch({ limit: 50, cache: false });
+  // One authorized no-mention probe, limited to this production rollout.
+  if (process.env.RAILWAY_SERVICE_ID === '6acd1fcc-8bd3-454e-b60e-3bdbc0d5ddd9' &&
+      process.env.RAILWAY_ENVIRONMENT_ID === 'fc04ff92-9ec3-48d8-85bf-fb9ac8a3825e' &&
+      Date.now() < Date.parse('2026-12-23T22:55:00Z') && isPrivateAudit(channel) &&
+      /^logs?$/i.test(channel.name) && !guild.client.isSecurityLocked(guild.id)) {
+    const key = 'temp:logging:probe:20261223T2238';
+    const marker = await guild.client.db.get(key, 'unavailable');
+    const label = '**Polymath audit delivery test**';
+    if (marker !== true && !messages.some(m => m.author.id === me.id && m.content.startsWith(label)) &&
+        await guild.client.db.set(key, true, 3600)) {
+      const posts = messages.filter(m => m.author.id === me.id);
+      const voice = posts.find(m => ['Joined voice channel', 'Left voice channel', 'Moved between voice channels'].includes(m.embeds[0]?.title));
+      const deletion = posts.find(m => ['Message deleted', 'Bulk message deletion'].includes(m.embeds[0]?.title));
+      const sent = await channel.send({
+        content: [label, 'This is a test. No messages were deleted and no one changed voice channels.',
+          voice && `Recent voice log · <${voice.url}>`, deletion && `Recent deletion log · <${deletion.url}>`].filter(Boolean).join('\n'),
+        embeds: [{ title: 'Audit embed test', description: 'Voice and deletion logs use this format.', color: 0x3498db }],
+        allowedMentions: { parse: [] }, nonce: 'audit-20261223-2238', enforceNonce: true,
+      });
+      const receipt = await channel.messages.fetch({ message: sent.id, force: true, cache: false });
+      return 'Test confirmed · label ' + receipt.content.startsWith(label) + ' · embeds ' + receipt.embeds.length +
+        ' · voice link ' + !!voice + ' · deletion link ' + !!deletion;
+    }
+  }
   let voice = 0, deleted = 0;
   for (const message of messages.values()) {
     if (message.author?.id !== me.id) continue;
