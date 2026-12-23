@@ -1,6 +1,26 @@
 const seconds = { w: 604800, d: 86400, h: 3600, m: 60, s: 1 };
 const dateTime = /^(\d{4}-\d{2}-\d{2})[ T]((?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,3})?)?)(Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d| UTC)?$/i;
 
+const duration = /^(?:\d+\s*[wdhms]\s*)+$/i;
+
+export function parseRepeat(input, occurrences, dueAt) {
+    if (input == null) {
+        if (occurrences != null) throw new RangeError('Set a repeat interval when using occurrences.');
+        return {};
+    }
+    const repeat = input.toLowerCase().replace(/\s+/g, '');
+    if (!duration.test(input.trim())) throw new RangeError('Use a repeat interval like 30m, 1h30m, 1d or 1w.');
+    const interval = parseReminderTime(repeat, 0);
+    if (interval < 60000) throw new RangeError('Repeat intervals must be at least 1 minute.');
+    if (occurrences != null && (!Number.isInteger(occurrences) || occurrences < 2 || occurrences > 1000)) {
+        throw new RangeError('Choose 2 to 1000 occurrences, or omit the count to repeat until cancelled.');
+    }
+    if (dueAt + interval * ((occurrences ?? 2) - 1) >= Date.UTC(10000, 0, 1)) {
+        throw new RangeError('Choose a shorter repeat schedule.');
+    }
+    return { repeat, interval, remaining: occurrences ?? null };
+}
+
 export function parseReminderTime(input, now = Date.now()) {
     const value = typeof input === 'string' ? input.trim() : '';
     const unix = value.match(/^(\d{1,12})$/) ?? value.match(/^<t:(\d{1,12})(?::[tTdDfFR])?>$/);
@@ -18,7 +38,7 @@ export function parseReminderTime(input, now = Date.now()) {
         }
         const offset = zone && /^[+-]/.test(zone) ? zone : 'Z';
         dueAt = Date.parse(`${day}T${time}${offset}`);
-    } else if (/^(?:\d+\s*[wdhms]\s*)+$/i.test(value)) {
+    } else if (duration.test(value)) {
         dueAt = now;
         for (const [, count, unit] of value.toLowerCase().matchAll(/(\d+)\s*([wdhms])/g)) {
             dueAt += Number(count) * seconds[unit] * 1000;

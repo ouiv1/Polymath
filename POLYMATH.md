@@ -58,7 +58,9 @@ Run `/reminder set time:30m message:Start practice` to ping yourself in the curr
 - **Channel** can be any text or announcement channel in the server where you and Polymath can post. Polymath needs Embed Links. If you include an image, you need Embed Links too.
 - **Image** accepts one PNG, JPEG, GIF or WebP upload up to 2 MiB if you and Polymath have Attach Files. Alternatively, use `image_url` for a public HTTPS link that will still work at delivery time.
 
-Use `/reminder list` to see your pending reminders privately. In `/reminder cancel`, search by message or paste the ID. You can have 10 pending reminders per server. Each runs once. Cancelling or using `/wipedata` removes your queued messages and uploads.
+To repeat a reminder, try `/reminder set time:30m message:Start practice repeat:1w occurrences:4`. The first reminder arrives in 30 minutes, followed by three more a week apart. The optional `repeat` interval can be as short as `1m`. A day is always 24 hours. Choose 2 to 1,000 total sends or leave `occurrences` blank to continue until cancelled. If the bot misses several intervals, it sends one catch-up reminder and resumes the original schedule.
+
+Use `/reminder list` to see your next delivery and remaining count privately. In `/reminder cancel`, search by message or paste the original ID to stop the whole series. You can have 10 pending reminders per server. Each series uses one slot. Cancelling or using `/wipedata` removes your queued messages and uploads.
 
 Polymath checks every five seconds. PostgreSQL keeps reminders across restarts. A security lock pauses delivery, and overdue reminders expire after seven days. Polymath checks permissions again at delivery and drops reminders if access was revoked or the command was disabled. Temporary delivery failures get up to two retries, 30 seconds apart.
 

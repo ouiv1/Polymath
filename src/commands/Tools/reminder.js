@@ -2,7 +2,7 @@ import { ChannelType, InteractionContextType, MessageFlags, PermissionFlagsBits,
 import { cancelReminders, listReminders, reminderPing, scheduleReminder } from '../../services/reminderService.js';
 import { createEmbed } from '../../utils/embeds.js';
 import { InteractionHelper } from '../../utils/interactionHelper.js';
-import { parseReminderTime } from '../../utils/reminderTime.js';
+import { parseReminderTime, parseRepeat } from '../../utils/reminderTime.js';
 import { readReminderImage } from './modules/reminderImage.js';
 
 const data = new SlashCommandBuilder()
@@ -10,11 +10,15 @@ const data = new SlashCommandBuilder()
     .setDescription('Schedule a channel reminder with an optional ping and image')
     .setContexts(InteractionContextType.Guild)
     .setDefaultMemberPermissions(PermissionFlagsBits.SendMessages)
-    .addSubcommand(sub => sub.setName('set').setDescription('Schedule a one-time reminder in this server')
+    .addSubcommand(sub => sub.setName('set').setDescription('Schedule a one-time or repeating reminder in this server')
         .addStringOption(o => o.setName('time').setRequired(true).setMaxLength(80)
             .setDescription('Delay like 1h30m, YYYY-MM-DD HH:mm (UTC), ISO date with offset, or Discord timestamp'))
         .addStringOption(o => o.setName('message').setRequired(true).setMaxLength(2000)
             .setDescription('What to remember. Mentions typed here will not ping anyone.'))
+        .addStringOption(o => o.setName('repeat').setMaxLength(40)
+            .setDescription('How often to repeat, e.g. 30m, 1h30m, 1d or 1w (minimum 1m). Leave blank for one time.'))
+        .addIntegerOption(o => o.setName('occurrences').setMinValue(2).setMaxValue(1000)
+            .setDescription('Total sends including the first. Leave blank to repeat until cancelled.'))
         .addUserOption(o => o.setName('user').setDescription('Member to ping (defaults to you)'))
         .addRoleOption(o => o.setName('role').setDescription('Ping this role instead of a member'))
         .addBooleanOption(o => o.setName('no_ping').setDescription('Post without pinging anyone. Leave user and role blank.'))
@@ -33,6 +37,11 @@ function when(dueAt) {
     return `<t:${seconds}:F> (<t:${seconds}:R>)`;
 }
 
+function frequency({ repeat, remaining }) {
+    if (!repeat) return '';
+    return `\nEvery ${repeat} · ${remaining == null ? 'Until cancelled' : remaining + ' remaining'}`;
+}
+
 async function run(interaction) {
     const { guild, user, options, client } = interaction;
     if (!guild) throw new RangeError('Use this command in a server.');
@@ -42,7 +51,7 @@ async function run(interaction) {
         if (!items.length) return { content: 'You have no pending reminders in this server.' };
         const fields = items.map(item => ({
             name: item.message.replace(/\s+/g, ' ').slice(0, 100),
-            value: `${when(item.dueAt)} in <#${item.channelId}> · ${reminderPing(item) ?? 'No ping'}\nID \`${item.id}\``,
+            value: `${when(item.dueAt)} in <#${item.channelId}> · ${reminderPing(item) ?? 'No ping'}${frequency(item)}\nID \`${item.id}\``,
         }));
         return { embeds: [createEmbed({ title: 'Your pending reminders', fields, footer: 'Use /reminder cancel to remove one.' })] };
     }
@@ -62,6 +71,7 @@ async function run(interaction) {
     if (member && role) throw new RangeError('Choose either a user or a role to ping.');
     const item = {
         id: interaction.id, ownerId: user.id, dueAt, message,
+        ...parseRepeat(options.getString('repeat'), options.getInteger('occurrences'), dueAt),
         channelId: options.getChannel('channel')?.id ?? interaction.channelId,
         userId: noPing || role ? null : member?.id ?? user.id,
         roleId: role?.id ?? null,
@@ -70,7 +80,7 @@ async function run(interaction) {
     await scheduleReminder(guild, item);
     const warning = client.db.isDegraded?.() ? '\nStorage is temporary. A restart will erase this reminder.' : '';
     return {
-        content: `Reminder set for ${when(dueAt)} in <#${item.channelId}> · ${reminderPing(item) ?? 'No ping'}\nID \`${item.id}\` · Use /reminder cancel to remove it.${warning}`,
+        content: `Reminder set for ${when(dueAt)} in <#${item.channelId}> · ${reminderPing(item) ?? 'No ping'}${frequency(item)}\nID \`${item.id}\` · Use /reminder cancel to remove it.${warning}`,
     };
 }
 

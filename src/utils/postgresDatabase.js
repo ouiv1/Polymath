@@ -389,6 +389,16 @@ class PostgreSQLDatabase {
         return this._getTempValue('security:locked_guilds', []);
     }
 
+    // Move the deadline and update the series in one write, preserving any upload.
+    async advanceReminder(key, nextKey, changes) {
+        await this.pool.query(
+            `UPDATE ${pgConfig.tables.temp_data}
+             SET key = $2, value = (value - 'attempts' - 'retryAt') || $3::jsonb
+             WHERE key = $1`,
+            [key, nextKey, JSON.stringify(changes)],
+        );
+    }
+
     // Autocomplete can run on every keystroke. Don't transfer uploaded files.
     async getReminderSummaries(guildId, ownerId) {
         const result = await this.pool.query(

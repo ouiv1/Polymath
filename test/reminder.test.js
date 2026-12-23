@@ -35,7 +35,7 @@ function fixture(db = new MemoryStorage()) {
             id: String(++serial), client, guild, guildId, channelId, user: { id: user },
             options: {
                 getSubcommand: () => action, getString: get, getUser: get, getRole: get,
-                getBoolean: get, getChannel: get, getAttachment: get,
+                getBoolean: get, getChannel: get, getAttachment: get, getInteger: get,
             },
             async deferReply({ flags }) { this.flags = flags; this.deferred = true; },
             async editReply(payload) { this.response = payload; },
@@ -189,4 +189,83 @@ test('concurrent scheduling respects the owner limit and stale reminders expire 
     await checkReminders(client, items.at(-1).dueAt + 8 * 86400000);
     assert.equal(sent.length, 0);
     assert.deepEqual(await pending(), []);
+});
+
+test('three occurrences send exactly three role pings with the same image and separate nonces', async () => {
+    const { run, client, pending, sent } = fixture();
+    const image_url = 'https://example.org/practice.png';
+    const { id } = await run('set', { repeat: '1h', occurrences: 3, role: { id: role }, image_url });
+    const [{ dueAt }] = await pending();
+    for (let i = 0; i < 3; i++) {
+        const slot = dueAt + i * 3600000;
+        assert.deepEqual((await pending()).map(item => [item.id, item.dueAt]), [[id, slot]]);
+        await checkReminders(client, slot - 1);
+        assert.equal(sent.length, i);
+        await Promise.all([checkReminders(client, slot), checkReminders(client, slot)]);
+        assert.equal(sent.length, i + 1);
+        assert.deepEqual(sent[i].allowedMentions, { parse: [], users: [], roles: [role] });
+        assert.equal(sent[i].embeds[0].toJSON().image.url, image_url);
+    }
+    assert.equal(new Set(sent.map(item => item.nonce)).size, 3);
+    assert.deepEqual(await pending(), []);
+});
+
+test('an unlimited series catches up once after downtime and cancels by its original ID', async () => {
+    const { run, pending, db } = fixture();
+    const { id } = await run('set', { repeat: '1m', no_ping: true });
+    const [{ dueAt }] = await pending();
+    const restarted = fixture(db);
+    await checkReminders(restarted.client, dueAt + 275000);
+    assert.equal(restarted.sent.length, 1);
+    assert.equal((await pending())[0].dueAt, dueAt + 300000);
+    await checkReminders(restarted.client, dueAt + 300000);
+    assert.equal(restarted.sent.length, 2);
+    assert.equal(restarted.sent[1].content, undefined);
+    assert.match((await restarted.run('cancel', { id })).content, /cancelled/i);
+    await checkReminders(restarted.client, dueAt + 360000);
+    assert.equal(restarted.sent.length, 2);
+    assert.deepEqual(await pending(), []);
+});
+
+test('a repeat retry reuses its nonce without consuming an occurrence or shifting the schedule', async () => {
+    const { run, pending, client, channel, sent } = fixture();
+    await run('set', { repeat: '1m', occurrences: 2 });
+    const [{ dueAt }] = await pending();
+    const send = channel.send;
+    let attempted;
+    channel.send = async payload => { attempted = payload.nonce; throw new Error('offline'); };
+    await checkReminders(client, dueAt);
+    channel.send = send;
+    await checkReminders(client, dueAt + 30000);
+    assert.equal(sent[0].nonce, attempted);
+    assert.equal((await pending())[0].dueAt, dueAt + 60000);
+    await checkReminders(client, dueAt + 60000);
+    assert.equal(sent.length, 2);
+    assert.notEqual(sent[1].nonce, attempted);
+    assert.deepEqual(await pending(), []);
+});
+
+test('a failed series update retries only the write and the next run remains cancellable', async () => {
+    const { run, client, pending, db, sent } = fixture();
+    const { id, content } = await run('set', { repeat: '1h30m', occurrences: 4 });
+    assert.match(content, /Every 1h30m · 4 remaining/);
+    const [{ dueAt }] = await pending();
+    const advance = db.advanceReminder.bind(db);
+    db.advanceReminder = async () => { throw new Error('offline'); };
+    await checkReminders(client, dueAt);
+    db.advanceReminder = advance;
+    await checkReminders(client, dueAt + 5000);
+    assert.equal(sent.length, 1);
+    assert.equal((await pending())[0].dueAt, dueAt + 5400000);
+    assert.match((await run('list')).embeds[0].toJSON().fields[0].value, /3 remaining/);
+    await run('cancel', { id });
+    assert.deepEqual(await pending(), []);
+});
+
+test('repeat intervals must be durations of at least one minute and counts require an interval', async () => {
+    const { run, pending } = fixture();
+    for (const options of [{ repeat: '59s' }, { repeat: '0m' }, { repeat: '2099-04-12 12:00' }, { occurrences: 3 }]) {
+        await run('set', options);
+        assert.deepEqual(await pending(), [], JSON.stringify(options));
+    }
 });

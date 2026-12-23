@@ -9,6 +9,13 @@ class MemoryStorage {
         this.expirationTimes = new Map();
     }
 
+    async advanceReminder(key, nextKey, changes) {
+        if (!this.data.has(key)) return;
+        const { attempts, retryAt, ...item } = this.data.get(key);
+        this.data.set(nextKey, { ...item, ...changes });
+        this.data.delete(key);
+    }
+
     async getReminderSummaries(guildId, ownerId) {
         const keys = await this.list(getReminderPrefix(guildId, ownerId));
         return keys.filter(key => this.data.has(key)).map(key => {

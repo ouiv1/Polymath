@@ -66,6 +66,10 @@ class DatabaseWrapper {
         return this.db.getSecurityLocks();
     }
 
+    async advanceReminder(key, nextKey, changes) {
+        return this.db.advanceReminder(key, nextKey, changes);
+    }
+
     async getReminderSummaries(guildId, ownerId) {
         return this.db.getReminderSummaries(guildId, ownerId);
     }
